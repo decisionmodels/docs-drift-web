@@ -17,7 +17,7 @@ p{margin:0 0 16px;max-width:68ch}.lead{font-size:1.16rem;color:var(--muted);max-
 .brand{font:640 1.08rem "Inter Tight",Inter,sans-serif;letter-spacing:-.01em;margin-right:auto;display:flex;align-items:center;gap:10px}
 .brand svg{flex:none}
 main{display:block}.hero{padding-top:36px;padding-bottom:24px}
-section{padding-top:56px;padding-bottom:16px}
+section.wrap{padding-top:72px;padding-bottom:8px}
 .btn,button.btn{display:inline-block;background:var(--green);color:#fff;border:1px solid var(--green);border-radius:8px;padding:13px 22px;font:600 1rem/1.25 Inter,sans-serif;text-decoration:none;cursor:pointer}
 .btn:hover{background:#075a40}.btn:disabled{opacity:.7;cursor:progress}.btn.alt{background:transparent;color:var(--green)}.btn.alt:hover{background:var(--wash)}
 .link{background:none;border:0;padding:8px 0;color:var(--green);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
@@ -51,5 +51,5 @@ code{font-family:var(--mono);font-size:.9em}pre code{font-size:1em}p code,li cod
 details{border-bottom:1px solid var(--line);padding:14px 0;max-width:820px}summary{font-weight:600;cursor:pointer}details p{margin:10px 0 4px}
 .foot{border-top:1px solid var(--line);margin-top:72px;padding:28px 0 44px;font-size:.92rem;color:var(--muted)}.foot nav{display:flex;flex-wrap:wrap;gap:8px 22px;margin-bottom:14px}.foot p{max-width:none;margin-bottom:6px}
 .legal h2{font-size:1.25rem;margin-top:28px}.legal h1{font-size:2.2rem}.narrow{max-width:820px}
-@media(max-width:800px){#check,.next,.two,.row{grid-template-columns:minmax(0,1fr)}#check .pane+.pane{border-left:0;border-top:1px solid var(--line)}#check textarea{min-height:150px;font-size:16px;line-height:1.5}.hero{padding-top:16px}.lead{font-size:1.05rem;margin-bottom:18px}.bar .btn{width:100%}.bar small{margin-left:0}.top{gap:4px 18px}.brand{width:100%}.wrap{padding:0 16px}.doc,.sheet-head{padding-left:16px;padding-right:16px}section{padding-top:40px}.note{margin:4px 0 10px}}
+@media(max-width:800px){#check,.next,.two,.row{grid-template-columns:minmax(0,1fr)}#check .pane+.pane{border-left:0;border-top:1px solid var(--line)}#check textarea{min-height:150px;font-size:16px;line-height:1.5}.hero{padding-top:16px}.lead{font-size:1.05rem;margin-bottom:18px}.bar .btn{width:100%}.bar small{margin-left:0}.top{gap:4px 18px}.brand{width:100%}.wrap{padding:0 16px}.doc,.sheet-head{padding-left:16px;padding-right:16px}section.wrap{padding-top:52px}.note{margin:4px 0 10px}}
 @media print{.top,.foot{display:none}}
