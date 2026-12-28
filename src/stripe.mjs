@@ -60,3 +60,19 @@ export async function bind(subId, installation, account) {
   cache.at = 0;
   return s;
 }
+// Removes the link to the GitHub account from plans that ended 30 days ago, from the subscription and its checkout session.
+export async function forgetEnded(now = Date.now(), api = call) {
+  let after, done = 0;
+  do {
+    const l = await api('GET', 'subscriptions', { price: STRIPE_PRICE, status: 'canceled', limit: 100, starting_after: after });
+    for (const s of l.data) {
+      if (!s.metadata.installation_id && !s.metadata.github_account) continue;
+      if (!s.ended_at || s.ended_at * 1000 > now - 29.5 * 864e5) continue;
+      const empty = { metadata: { installation_id: '', github_account: '' } };
+      for (const c of (await api('GET', 'checkout/sessions', { subscription: s.id, limit: 10 })).data) if (c.metadata?.installation_id) await api('POST', `checkout/sessions/${c.id}`, empty);
+      await api('POST', `subscriptions/${s.id}`, empty); done++;
+    }
+    after = l.has_more ? l.data.at(-1).id : null;
+  } while (after);
+  return done;
+}

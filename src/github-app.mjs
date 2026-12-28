@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import { makeGitHub } from '../lib/github.mjs';
 import { makeClient } from '../lib/engine.mjs';
 import { makeReader } from '../lib/web.mjs';
-import { checkPullRequest, weekly, parseConfig, renderComment, renderWeekly, MARKER, LABEL } from '../lib/run.mjs';
+import { checkPullRequest, weekly, parseConfig, renderComment, renderWeekly, stateOf, TITLES, ConfigError, APP_MARKER, LABEL } from '../lib/run.mjs';
 import * as stripe from './stripe.mjs';
 import { log, limited } from './util.mjs';
+import { expiringCache } from './cache.mjs';
 
 const { GH_APP_ID, GH_APP_SLUG, GH_CLIENT_ID, GH_CLIENT_SECRET, GH_PRIVATE_KEY_B64, GH_WEBHOOK_SECRET, DM_API_KEY } = process.env;
 export const ready = () => Boolean(GH_APP_ID && GH_APP_SLUG && GH_CLIENT_ID && GH_CLIENT_SECRET && GH_PRIVATE_KEY_B64 && GH_WEBHOOK_SECRET);
@@ -48,8 +49,8 @@ export async function verifyInstallation(code, installationId) {
 
 // ---------- jobs: kept in memory, found again by the missing check run after a restart ----------
 const queue = new Map(); let running = 0;
-const pages = new Map(); // public documentation pages, at most 6 hours, memory only
-const cache = { get: (u) => { const e = pages.get(u); return e && e.at > Date.now() - 216e5 ? e.p : null; }, set: (u, p) => { if (pages.size > 3000) pages.delete(pages.keys().next().value); pages.set(u, { at: Date.now(), p }); } };
+const cache = expiringCache({ ttl: 5.5 * 36e5, max: 3000 }); // public documentation pages, memory only, removed before six hours are over
+setInterval(cache.sweep, 60000).unref();
 const reader = makeReader();
 const client = () => { const c = makeClient({ apiKey: DM_API_KEY, retries: 7 }); return { ...c, ask: (s, q) => limited(() => c.ask(s, q), 1) }; };
 export function enqueue(job) { queue.delete(job.key); queue.set(job.key, job); pump(); }
@@ -60,7 +61,7 @@ function pump() {
     job.run().catch((e) => log('job_failed', { kind: job.kind, error: e.name, status: e.status })).finally(() => { running--; pump(); });
   }
 }
-const configOf = async (gh, o, ref) => parseConfig(await gh.file(o, ref, '.github/docs-drift.yml').catch(() => ''));
+const configOf = async (gh, o, ref) => parseConfig(await gh.file(o, ref, '.github/docs-drift.yml'));
 
 async function runPull(installation, o, number) {
   const gh = await forInstallation(installation); const c = client(); const t0 = Date.now();
@@ -68,13 +69,13 @@ async function runPull(installation, o, number) {
   if (pr.state !== 'open') return;
   try {
     const r = await checkPullRequest({ gh, o, number, client: c, config: await configOf(gh, o, pr.base.sha), maxPages: 500, reader, cache });
-    const n = r.findings.length, body = renderComment(o, r);
-    await gh.upsertComment(o, number, MARKER, body, !n);
-    await gh.check(o, r.sha, n ? 'neutral' : 'success', r.onlyDocs ? 'No product change to compare' : n ? `${n} ${n === 1 ? 'passage looks' : 'passages look'} out of date` : r.pages ? 'Docs match this change' : 'No documentation found', r.pages ? body : 'No documentation files were found. Add `docs` or `docs-urls` to `.github/docs-drift.yml`.');
-    log('pull_checked', { findings: n, checked: r.stats.checked, pages: r.pages, tokens: c.usage.inputTokens, ms: Date.now() - t0 });
+    const n = r.findings.length, state = stateOf(r), body = renderComment(o, r, APP_MARKER), title = TITLES[state](r);
+    await gh.upsertComment(o, number, APP_MARKER, body, !n);
+    await gh.check(o, r.sha, state === 'clear' ? 'success' : 'neutral', title[0].toUpperCase() + title.slice(1), body);
+    log('pull_checked', { state, findings: n, checked: r.stats.checked, pages: r.pages, tokens: c.usage.inputTokens, ms: Date.now() - t0 });
   } catch (e) {
-    await gh.check(o, pr.head.sha, 'neutral', 'Check did not finish', 'Docs Drift Guard could not finish this check. Push again or re-open the pull request to retry.').catch(() => {});
-    throw e;
+    await gh.check(o, pr.head.sha, 'neutral', e instanceof ConfigError ? 'Settings could not be read' : 'Check did not finish', e instanceof ConfigError ? `${e.message}\n\nThis pull request was not checked. Correct the file on the base branch, then push again.` : 'Docs Drift Guard could not finish this check. Push again or re-open the pull request to retry.').catch(() => {});
+    if (!(e instanceof ConfigError)) throw e;
   }
 }
 export const pullJob = (installation, o, number) => ({ kind: 'pull', key: `${o.owner}/${o.repo}#${number}`, run: () => runPull(installation, o, number) });
@@ -90,7 +91,8 @@ async function runWeekly(installation, o, branch) {
   if (last[0] && Date.parse(last[0].created_at) > Date.now() - 3 * 864e5) return;
   const c = client();
   const r = await weekly({ gh, o, branch, client: c, config: await configOf(gh, o, branch), reader, cache });
-  await gh.replaceIssue(o, LABEL, `Docs drift report, ${new Date().toISOString().slice(0, 10)}: ${r.findings.length} ${r.findings.length === 1 ? 'passage' : 'passages'} to review`, r.findings.length ? renderWeekly(o, r) : null);
+  const unread = stateOf(r) === 'unread', n = r.findings.length;
+  await gh.replaceIssue(o, LABEL, `Docs drift report, ${new Date().toISOString().slice(0, 10)}: ${unread ? 'docs could not be read' : `${n} ${n === 1 ? 'passage' : 'passages'} to review`}`, n || unread ? renderWeekly(o, r) : null);
   log('weekly_done', { findings: r.findings.length, prs: r.prs, pages: r.pages, tokens: c.usage.inputTokens });
 }
 export async function weeklyAll(only) {
@@ -127,6 +129,8 @@ export async function onWebhook(event, p) {
 export function startTimers() {
   if (!ready() || !stripe.checkoutReady()) return;
   let week = '';
+  const forget = () => stripe.forgetEnded().then((n) => n && log('links_deleted', { count: n }), (e) => log('forget_failed', { error: e.name }));
+  setTimeout(forget, 60000); setInterval(forget, 864e5 / 4).unref(); // DPA: link to the GitHub account goes 30 days after the plan ends
   setTimeout(() => catchUp().catch(() => {}), 20000);
   setInterval(() => catchUp().catch(() => {}), 1800000).unref();
   setInterval(() => { // Monday from 06:00 UTC, or Tuesday if the server was down
