@@ -60,6 +60,13 @@ test('a foreign or unknown installation is refused', async () => {
   assert.equal((await at(`/github/callback?code=good&installation_id=8&state=${connectUrl}`)).status, 400);
   assert.equal((await at('/github/connect', form({ t: 'x.y' }))).status, 400); assert.equal(sub.metadata.installation_id, undefined);
 });
+test('installed from GitHub or the Marketplace without an order: the page offers the plan', async () => {
+  for (const q of ['code=good&installation_id=7&setup_action=install', 'code=good']) {
+    const r = await at(`/github/callback?${q}`), html = await r.text(); assert.equal(r.status, 200); assert.match(html, /The app is installed/); assert.match(html, /<b>acme<\/b>/);
+    const n = did('/checkout/sessions').length, c = await at('/checkout', form({ lang: 'en', i: html.match(/name="i" value="([^"]+)"/)[1] })); assert.equal(c.status, 303);
+    assert.equal(new URLSearchParams(did('/checkout/sessions')[n][2]).get('subscription_data[metadata][installation_id]'), '7');
+  }
+});
 test('several accounts: the customer chooses, then open pull requests are checked at once, old ones too', async () => {
   prAge = 40 * 864e5;
   installs = [{ id: 7, account: { login: 'acme' } }, { id: 8, account: { login: 'other' } }];
