@@ -4,7 +4,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 Object.assign(process.env, { PORT: '0', BASE_URL: 'https://x.example', STATE_SECRET: 's', DM_API_KEY: 'k', STRIPE_KEY: 'sk', STRIPE_PRICE: 'price_1', GH_APP_ID: '1', GH_APP_SLUG: 'docs-drift-guard', GH_CLIENT_ID: 'cid', GH_CLIENT_SECRET: 'cs', GH_WEBHOOK_SECRET: 'wh', OWN_INSTALLATION: '99', GH_PRIVATE_KEY_B64: Buffer.from(privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64') });
 const PORT = 38000 + (process.pid % 2000); process.env.PORT = String(PORT);
 const real = globalThis.fetch, w = [], sub = { id: 'sub_1', status: 'active', metadata: { app: 'dm-kb-drift' } };
-const sub2 = { id: 'sub_2', status: 'active', metadata: { app: 'dm-kb-drift' } }; let down = false;
+const sub2 = { id: 'sub_2', status: 'active', metadata: { app: 'dm-kb-drift' } }; let down = false, head = 'abc', onDiff = null, labelled = [], gone = [];
 let verdict = 0.97, prAge = 0, tree = [{ path: 'docs/billing.md', type: 'blob', size: 40 }], issues = [];
 let installs = [{ id: 7, account: { login: 'acme' } }], config = null, page = '# Billing\n\nYour trial lasts 14 days.';
 const J = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status });
@@ -24,15 +24,17 @@ globalThis.fetch = async (url, o = {}) => {
   if (p === '/login/oauth/access_token') return J(JSON.parse(b).code === 'good' ? { access_token: 't' } : { error: 'bad' });
   if (p === '/user/installations') return J({ installations: installs });
   if (o.headers?.authorization?.startsWith('Basic')) return J({ message: 'Bad credentials' }, 401);
+  if (/^\/app\/installations\/\d+$/.test(p)) return gone.includes(p.split('/').at(-1)) ? J({ message: 'Not Found' }, 404) : J({ id: 1 });
   if (p.endsWith('/access_tokens')) return J({ token: /"permissions"/.test(b) ? 'public-read' : 'it', expires_at: new Date(Date.now() + 36e5).toISOString() });
   if (p === '/installation/repositories') return J({ repositories: [{ name: 'app', owner: { login: 'acme' }, default_branch: 'main', pushed_at: new Date(Date.now() - prAge).toISOString() }] });
   if (p === '/graphql' && down) return J({ data: { repository: { f0: null } }, errors: [{ message: 'temporary', path: ['repository', 'f0'] }] });
   if (p === '/graphql') { const v = JSON.parse(b).variables; return J({ data: { repository: Object.fromEntries(Object.entries(v).filter(([k]) => /^e\d/.test(k)).map(([k, e]) => { const text = e.endsWith('docs-drift.yml') ? config : page; return [k.replace('e', 'f'), text === null ? null : { text, isBinary: false }]; })) } }); }
-  const pr = { number: 3, state: 'open', draft: false, updated_at: new Date(Date.now() - prAge).toISOString(), merged_at: new Date().toISOString(), title: 'Shorter trial', body: '', html_url: 'https://github.com/acme/app/pull/3', head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { sha: 'def', ref: 'main', repo: { full_name: 'acme/app' } } };
+  const pr = { number: 3, state: 'open', draft: false, updated_at: new Date(Date.now() - prAge).toISOString(), merged_at: new Date().toISOString(), title: 'Shorter trial', body: '', html_url: 'https://github.com/acme/app/pull/3', head: { sha: head, repo: { full_name: 'acme/app' } }, base: { sha: 'def', ref: 'main', repo: { full_name: 'acme/app' } } };
+  if (/\/pulls\/3$/.test(p)) { if (/diff/.test(o.headers?.accept || '')) onDiff?.(); }
   if (/\/pulls\/3$/.test(p)) return /diff/.test(o.headers?.accept || '') ? J('diff --git a/src/t.js b/src/t.js\n@@ -1 +1 @@\n-trialDays = 14\n+trialDays = 7') : J(pr);
   if (/\/pulls$/.test(p)) return J([pr]);
   if (/\/git\/trees\//.test(p)) return J({ tree });
-  if (/\/issues$/.test(p) && m === 'GET') return J(u.searchParams.get('state') === 'open' ? issues : []);
+  if (/\/issues$/.test(p) && m === 'GET') return J(u.searchParams.get('state') === 'open' ? issues : labelled);
   if (/check-runs$/.test(p)) return J(m === 'GET' ? { total_count: 0 } : { id: 1 });
   return J(m === 'GET' ? [] : { id: 9, number: 9 });
 };
@@ -94,14 +96,29 @@ test('a second paid plan is not linked to an account that already has one', asyn
   for (const r of [await at('/github/connect', form({ t })), await at(`/github/callback?code=good&state=${sign({ sub: 'sub_2', lang: 'en' })}`)]) { assert.equal(r.status, 409); assert.match(await r.text(), /already has a plan[\s\S]*refund/); }
   assert.equal(sub2.metadata.installation_id, undefined);
 });
+test('installed again after an uninstall: the plan moves to the new installation without a payment', async () => {
+  const n = did('/checkout/sessions').length; installs = [{ id: 17, account: { login: 'Acme' } }];
+  let html = await (await at('/github/callback?code=good&installation_id=17')).text(); assert.match(html, /The app is installed/); assert.equal(sub.metadata.installation_id, '7'); // the old installation still exists
+  gone = ['7']; assert.match(await (await at('/welcome?session_id=cs_live_abcdefghij')).text(), /One step left/);
+  html = await (await at('/github/callback?code=good&installation_id=17')).text(); assert.match(html, /You are all set/); assert.equal(sub.metadata.installation_id, '17'); assert.equal(did('/checkout/sessions').length, n);
+  sub.metadata.installation_id = '7'; assert.match(await (await at('/checkout', form({ i: sign({ inst: '17', account: 'Acme' }) }))).text(), /You are all set/); assert.equal(sub.metadata.installation_id, '17'); assert.equal(did('/checkout/sessions').length, n);
+  gone = []; sub.metadata.installation_id = '7'; sub.metadata.github_account = 'acme'; installs = [{ id: 7, account: { login: 'acme' } }]; await (await import('../src/stripe.mjs')).plans(true); await until(() => gh.queueSize() === 0);
+});
+test('a push during a check: one job at a time, only the newest commit writes the comment', async () => {
+  w.length = 0; let pushed = false; onDiff = () => { if (!pushed) { pushed = true; head = 'new'; hook(event); } };
+  await hook(event); await until(() => did('/check-runs').length === 2 && gh.queueSize() === 0); onDiff = null; head = 'abc';
+  assert.deepEqual(did('/check-runs').map((x) => JSON.parse(x[2]).head_sha), ['abc', 'new']); const c = did('/issues/3/comments'); assert.equal(c.length, 1); assert.match(JSON.parse(c[0][2]).body, /blob\/new\/docs/);
+});
 test('webhook checks a push; broken settings are named and not checked', async () => {
   config = 'doc: x'; w.length = 0; assert.deepEqual(await (await hook(event)).json(), { result: 'queued' });
   await until(() => did('/check-runs').length); const run = JSON.parse(did('/check-runs')[0][2]);
   assert.equal(run.output.title, 'Settings could not be read'); assert.match(run.output.summary, /unknown setting "doc" in line 1/); assert.equal(did('/comments').length, 0); config = null;
 });
 test('weekly report becomes an issue', async () => {
+  const now = new Date().toISOString(); labelled = [{ title: 'Rewrite the billing page', user: { type: 'User' }, created_at: now }]; // an issue of a person does not replace the report
   w.length = 0; await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length);
   const i = JSON.parse(did('/repos/acme/app/issues')[0][2]); assert.match(i.title, /1 passage to review/); assert.deepEqual(i.labels, ['docs-drift']); assert.match(i.body, /#3/);
+  labelled = [{ title: i.title, user: { type: 'Bot' }, created_at: now }]; w.length = 0; await gh.weeklyAll(); await until(() => gh.queueSize() === 0); assert.equal(did('/issues').length, 0); labelled = [];
 });
 test('an incomplete weekly check says so and leaves the older report open', async () => {
   issues = [{ number: 41, title: 'Docs drift report, 2026-12-21: 2 passages to review', user: { type: 'Bot' }, created_at: '2026-12-21' }, { number: 42, title: 'Docs drift report, 2026-12-14: check incomplete', user: { type: 'Bot' }, created_at: '2026-12-14' }];

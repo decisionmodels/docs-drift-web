@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { makeGitHub } from '../lib/github.mjs';
 import { makeClient } from '../lib/engine.mjs';
 import { makeReader } from '../lib/web.mjs';
-import { checkPullRequest, weekly, parseConfig, renderComment, renderWeekly, stateOf, TITLES, ConfigError, APP_MARKER, LABEL } from '../lib/run.mjs';
+import { checkPullRequest, weekly, parseConfig, renderComment, renderWeekly, stateOf, gaps, TITLES, ConfigError, APP_MARKER, LABEL } from '../lib/run.mjs';
 import * as stripe from './stripe.mjs';
 import { log, limited } from './util.mjs';
 import { expiringCache } from './cache.mjs';
@@ -31,6 +31,8 @@ async function installationToken(id, permissions) {
   }
   return t.token;
 }
+// True only if GitHub says that the installation no longer exists.
+export const isGone = (id) => makeGitHub({ token: jwt() }).call(`/app/installations/${id}`).then(() => false, (e) => e.status === 404);
 const forInstallation = async (id) => makeGitHub({ token: await installationToken(id) });
 
 export function validSignature(raw, header) {
@@ -54,7 +56,7 @@ export async function userInstallations(code, fetchImpl = fetch) {
 }
 
 // ---------- jobs: kept in memory, found again by the missing check run after a restart ----------
-const queue = new Map(); let running = 0;
+const queue = new Map(), active = new Set(); let running = 0;
 const cache = expiringCache({ ttl: 5.5 * 36e5, max: 3000 }); // public documentation pages, memory only, removed before six hours are over
 setInterval(cache.sweep, 60000).unref();
 const reader = makeReader();
@@ -63,8 +65,9 @@ export function enqueue(job) { queue.delete(job.key); queue.set(job.key, job); p
 export const queueSize = () => queue.size + running;
 function pump() {
   while (running < 2 && queue.size) {
-    const [key, job] = queue.entries().next().value; queue.delete(key); running++;
-    job.run().catch((e) => { log('job_failed', { kind: job.kind, error: e.name, status: e.status }); if (job.kind !== 'weekly') return; job.tries = (job.tries || 0) + 1; if (job.tries < 4) setTimeout(() => enqueue(job), 600000 * job.tries).unref(); else if (job.giveUp) enqueue({ kind: 'weekly', key: job.key, run: job.giveUp }); }).finally(() => { running--; pump(); });
+    const job = [...queue.values()].find((j) => !active.has(j.key)); if (!job) return; // one pull request is never checked twice at the same time
+    queue.delete(job.key); active.add(job.key); running++;
+    job.run().catch((e) => { log('job_failed', { kind: job.kind, error: e.name, status: e.status }); if (job.kind !== 'weekly') return; job.tries = (job.tries || 0) + 1; if (job.tries < 4) setTimeout(() => enqueue(job), 600000 * job.tries).unref(); else if (job.giveUp) enqueue({ kind: 'weekly', key: job.key, run: job.giveUp }); }).finally(() => { active.delete(job.key); running--; pump(); });
   }
 }
 const configOf = async (gh, o, ref) => parseConfig(await gh.file(o, ref, '.github/docs-drift.yml'));
@@ -76,7 +79,8 @@ async function runPull(installation, o, number) {
   try {
     const r = await checkPullRequest({ gh, o, number, client: c, config: await configOf(gh, o, pr.base.sha), maxPages: 500, reader, cache });
     const n = r.findings.length, state = stateOf(r), body = renderComment(o, r, APP_MARKER), title = TITLES[state](r);
-    await gh.upsertComment(o, number, APP_MARKER, body, !n);
+    // A push during the check has its own job. Only the newest commit writes the comment.
+    if ((await gh.pull(o, number)).head.sha === r.sha) await gh.upsertComment(o, number, APP_MARKER, body, !n);
     await gh.check(o, r.sha, state === 'clear' ? 'success' : 'neutral', title[0].toUpperCase() + title.slice(1), body);
     log('pull_checked', { state, findings: n, checked: r.stats.checked, pages: r.pages, tokens: c.usage.inputTokens, ms: Date.now() - t0 });
   } catch (e) {
@@ -91,13 +95,13 @@ async function repos(gh) {
   for (let p = 1; p <= 20; p++) { const l = await gh.call(`/installation/repositories?per_page=100&page=${p}`); out.push(...l.repositories.filter((r) => !r.archived && !r.disabled)); if (l.repositories.length < 100) break; }
   return out.map((r) => ({ owner: r.owner.login, repo: r.name, branch: r.default_branch, pushed: r.pushed_at }));
 }
-const INCOMPLETE = 'check incomplete';
-const weeklyReport = (gh, o, what, body) => gh.report(o, LABEL, `Docs drift report, ${new Date().toISOString().slice(0, 10)}: ${what}`, body, (i) => i.title.endsWith(INCOMPLETE));
+const INCOMPLETE = 'check incomplete', REPORT = 'Docs drift report';
+const weeklyReport = (gh, o, what, body) => gh.report(o, LABEL, `${REPORT}, ${new Date().toISOString().slice(0, 10)}: ${what}`, body, (i) => i.title.endsWith(INCOMPLETE));
 const weeklyFailed = async (installation, o) => weeklyReport(await forInstallation(installation), o, INCOMPLETE, 'The documentation was **not checked** this week. We tried four times and could not finish the check, for example because GitHub did not return all files. The next weekly check runs on Monday. Pull requests are checked as usual.');
 async function runWeekly(installation, o, branch) {
   const gh = await forInstallation(installation);
-  const last = await gh.call(`/repos/${o.owner}/${o.repo}/issues?state=all&labels=${LABEL}&per_page=1`).catch(() => []);
-  if (last[0] && Date.parse(last[0].created_at) > Date.now() - 3 * 864e5) return;
+  const last = await gh.call(`/repos/${o.owner}/${o.repo}/issues?state=all&labels=${LABEL}&per_page=50`);
+  if (last.some((i) => i.user?.type === 'Bot' && i.title.startsWith(REPORT) && Date.parse(i.created_at) > Date.now() - 3 * 864e5)) return; // this week's report exists
   const post = (what, body) => weeklyReport(gh, o, what, body);
   const c = client(); let config;
   try { config = await configOf(gh, o, branch); } catch (e) { if (!(e instanceof ConfigError)) throw e; return post(INCOMPLETE, `The documentation was **not checked** this week.\n\n${e.message}`); }
@@ -106,7 +110,7 @@ async function runWeekly(installation, o, branch) {
   // Reports with findings stay open until somebody closes them. Notices about an incomplete check replace each other.
   // A repository without docs and without settings gets no weekly notice, and a week without product changes needs no report.
   const incomplete = (r.stats.changes > 0 || r.missing.length > 0) && (['unread', 'partial'].includes(state) || (state === 'no-docs' && config.docs.length + config.docsUrls.length > 0));
-  if (n || incomplete) await post(n ? `${n} ${n === 1 ? 'passage' : 'passages'} to review` : INCOMPLETE, renderWeekly(o, r));
+  if (n || incomplete) await post(n ? `${n} ${n === 1 ? 'passage' : 'passages'} to review${gaps(r) ? ', some parts not checked' : ''}` : INCOMPLETE, renderWeekly(o, r));
   log('weekly_done', { state, findings: r.findings.length, prs: r.prs, pages: r.pages, tokens: c.usage.inputTokens });
 }
 export async function weeklyAll(only) {
