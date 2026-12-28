@@ -44,7 +44,7 @@ const form = (o) => ({ method: 'POST', body: new URLSearchParams(o) });
 const did = (part) => w.filter((x) => x[1].endsWith(part));
 await import('../src/server.mjs'); await new Promise((r) => setTimeout(r, 100));
 const gh = await import('../src/github-app.mjs'); const { sign } = await import('../src/util.mjs');
-const hook = (raw, secret = 'wh') => at('/github/webhook', { method: 'POST', body: raw, headers: { 'x-github-event': 'pull_request', 'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}` } });
+const hook = (raw, secret = 'wh', type = 'pull_request') => at('/github/webhook', { method: 'POST', body: raw, headers: { 'x-github-event': type, 'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}` } });
 const event = JSON.stringify({ action: 'synchronize', installation: { id: 7 }, repository: { name: 'app', owner: { login: 'acme' } }, pull_request: { number: 3, draft: false } });
 
 test('free check reads a public pull request with our read-only token', async () => {
@@ -108,6 +108,14 @@ test('a push during a check: one job at a time, only the newest commit writes th
   w.length = 0; let pushed = false; onDiff = () => { if (!pushed) { pushed = true; head = 'new'; hook(event); } };
   await hook(event); await until(() => did('/check-runs').length === 2 && gh.queueSize() === 0); onDiff = null; head = 'abc';
   assert.deepEqual(did('/check-runs').map((x) => JSON.parse(x[2]).head_sha), ['abc', 'new']); const c = did('/issues/3/comments'); assert.equal(c.length, 1); assert.match(JSON.parse(c[0][2]).body, /blob\/new\/docs/);
+});
+test('a repository added later: its open pull requests are checked at once, old ones too', async () => {
+  w.length = 0; prAge = 40 * 864e5; const raw = JSON.stringify({ action: 'added', installation: { id: 7 }, repositories_added: [{ name: 'app' }] });
+  assert.deepEqual(await (await hook(raw, 'wh', 'installation_repositories')).json(), { result: 'catch_up' }); await until(() => did('/repos/acme/app/check-runs').length && gh.queueSize() === 0); prAge = 0;
+  assert.deepEqual(await (await hook(raw.replace('"id":7', '"id":555'), 'wh', 'installation_repositories')).json(), { result: 'no_plan' });
+});
+test('a failed renewal does not stop the checks while Stripe retries', async () => {
+  sub.status = 'past_due'; await (await import('../src/stripe.mjs')).plans(true); assert.deepEqual(await (await hook(event)).json(), { result: 'queued' }); await until(() => gh.queueSize() === 0); sub.status = 'active';
 });
 test('webhook checks a push; broken settings are named and not checked', async () => {
   config = 'doc: x'; w.length = 0; assert.deepEqual(await (await hook(event)).json(), { result: 'queued' });

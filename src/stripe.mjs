@@ -43,7 +43,7 @@ export async function paidSession(id) {
 export const getSubscription = (id) => call('GET', `subscriptions/${id}`);
 
 let cache = { at: 0, map: new Map() };
-export const LIVE = new Set(['active', 'trialing']);
+export const LIVE = new Set(['active', 'trialing', 'past_due']); // past_due: Stripe still tries to charge the card, the checks go on until the plan ends
 export async function plans(fresh = false) { // installation id -> subscription
   if (!checkoutReady()) return new Map();
   if (!fresh && Date.now() - cache.at < 300000) return cache.map;

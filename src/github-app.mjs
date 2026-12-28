@@ -145,6 +145,10 @@ export async function catchUp(only) {
   }
 }
 export async function onWebhook(event, p) {
+  if ((event === 'installation_repositories' && p.action === 'added') || (event === 'installation' && p.action === 'unsuspend')) { // GitHub always sends these to an App
+    const id = String(p.installation?.id || ''); if (!(await stripe.plans()).has(id)) return 'no_plan';
+    catchUp(id).catch(() => {}); return 'catch_up';
+  }
   if (event !== 'pull_request' || !['opened', 'synchronize', 'reopened', 'ready_for_review'].includes(p.action) || p.pull_request.draft) return 'ignored';
   const id = String(p.installation?.id || '');
   if (!(await stripe.plans()).has(id)) return 'no_plan';
