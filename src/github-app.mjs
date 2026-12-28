@@ -96,12 +96,13 @@ async function repos(gh) {
   return out.map((r) => ({ owner: r.owner.login, repo: r.name, branch: r.default_branch, pushed: r.pushed_at }));
 }
 const INCOMPLETE = 'check incomplete', REPORT = 'Docs drift report';
-const weeklyReport = (gh, o, what, body) => gh.report(o, LABEL, `${REPORT}, ${new Date().toISOString().slice(0, 10)}: ${what}`, body, (i) => i.title.endsWith(INCOMPLETE));
+const own = (i) => i.user?.login === `${GH_APP_SLUG}[bot]`; // written by our App
+const weeklyReport = (gh, o, what, body) => gh.report(o, LABEL, `${REPORT}, ${new Date().toISOString().slice(0, 10)}: ${what}`, body, (i) => own(i) && i.title.startsWith(REPORT) && i.title.endsWith(INCOMPLETE));
 const weeklyFailed = async (installation, o) => weeklyReport(await forInstallation(installation), o, INCOMPLETE, 'The documentation was **not checked** this week. We tried four times and could not finish the check, for example because GitHub did not return all files. The next weekly check runs on Monday. Pull requests are checked as usual.');
 async function runWeekly(installation, o, branch) {
   const gh = await forInstallation(installation);
   const last = await gh.call(`/repos/${o.owner}/${o.repo}/issues?state=all&labels=${LABEL}&per_page=50`);
-  if (last.some((i) => i.user?.type === 'Bot' && i.title.startsWith(REPORT) && Date.parse(i.created_at) > Date.now() - 3 * 864e5)) return; // this week's report exists
+  if (last.some((i) => own(i) && i.title.startsWith(REPORT) && Date.parse(i.created_at) > Date.now() - 3 * 864e5)) return; // this week's report exists
   const post = (what, body) => weeklyReport(gh, o, what, body);
   const c = client(); let config;
   try { config = await configOf(gh, o, branch); } catch (e) { if (!(e instanceof ConfigError)) throw e; return post(INCOMPLETE, `The documentation was **not checked** this week.\n\n${e.message}`); }

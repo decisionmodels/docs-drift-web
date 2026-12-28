@@ -13,6 +13,9 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: write
+concurrency:
+  group: docs-drift-\${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   docs-drift:
     runs-on: ubuntu-latest

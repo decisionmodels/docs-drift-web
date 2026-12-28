@@ -115,13 +115,13 @@ test('webhook checks a push; broken settings are named and not checked', async (
   assert.equal(run.output.title, 'Settings could not be read'); assert.match(run.output.summary, /unknown setting "doc" in line 1/); assert.equal(did('/comments').length, 0); config = null;
 });
 test('weekly report becomes an issue', async () => {
-  const now = new Date().toISOString(); labelled = [{ title: 'Rewrite the billing page', user: { type: 'User' }, created_at: now }]; // an issue of a person does not replace the report
+  const now = new Date().toISOString(); labelled = [{ title: 'Rewrite the billing page', user: { type: 'User', login: 'ann' }, created_at: now }, { title: 'Docs drift report, by another tool', user: { type: 'Bot', login: 'other[bot]' }, created_at: now }]; // an issue of a person does not replace the report
   w.length = 0; await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length);
   const i = JSON.parse(did('/repos/acme/app/issues')[0][2]); assert.match(i.title, /1 passage to review/); assert.deepEqual(i.labels, ['docs-drift']); assert.match(i.body, /#3/);
-  labelled = [{ title: i.title, user: { type: 'Bot' }, created_at: now }]; w.length = 0; await gh.weeklyAll(); await until(() => gh.queueSize() === 0); assert.equal(did('/issues').length, 0); labelled = [];
+  labelled = [{ title: i.title, user: { type: 'Bot', login: 'docs-drift-guard[bot]' }, created_at: now }]; w.length = 0; await gh.weeklyAll(); await until(() => gh.queueSize() === 0); assert.equal(did('/issues').length, 0); labelled = [];
 });
 test('an incomplete weekly check says so and leaves the older report open', async () => {
-  issues = [{ number: 41, title: 'Docs drift report, 2026-12-21: 2 passages to review', user: { type: 'Bot' }, created_at: '2026-12-21' }, { number: 42, title: 'Docs drift report, 2026-12-14: check incomplete', user: { type: 'Bot' }, created_at: '2026-12-14' }];
+  issues = [{ number: 41, title: 'Docs drift report, 2026-12-21: 2 passages to review', user: { type: 'Bot', login: 'docs-drift-guard[bot]' }, created_at: '2026-12-21' }, { number: 42, title: 'Docs drift report, 2026-12-14: check incomplete', user: { type: 'Bot', login: 'docs-drift-guard[bot]' }, created_at: '2026-12-14' }];
   verdict = 0.02; tree = Array.from({ length: 501 }, (_, i) => ({ path: `docs/p${i}.md`, type: 'blob', size: 40 })); w.length = 0;
   await gh.weeklyAll(); await until(() => w.some((x) => x[1].endsWith('/issues/42')) && did('/repos/acme/app/issues').length);
   const i = JSON.parse(did('/repos/acme/app/issues')[0][2]); assert.match(i.title, /check incomplete$/); assert.match(i.body, /1 page was over the page limit/); assert.ok(!w.some((x) => x[1].endsWith('/issues/41')));
