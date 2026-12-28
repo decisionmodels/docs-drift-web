@@ -26,6 +26,7 @@ export function createCheckout({ lang, installation, account, campaign }) {
   return call('POST', 'checkout/sessions', {
     mode: 'subscription', locale: de ? 'de' : 'auto',
     line_items: [{ price: STRIPE_PRICE, quantity: 1 }],
+    adaptive_pricing: { enabled: false }, // the price is quoted and invoiced in euros
     automatic_tax: { enabled: true }, tax_id_collection: { enabled: true }, billing_address_collection: 'required',
     custom_fields: [{ key: 'business', type: 'dropdown', label: { type: 'custom', custom: de ? 'Kauf als Unternehmen' : 'Business purchase' }, dropdown: { options: [{ value: 'yes', label: de ? 'Ja, für mein Unternehmen, meine Organisation' : 'Yes, for my company or organisation' }] } }],
     custom_text: { submit: { message: de ? `Mit dem Abonnieren akzeptieren Sie die [Bedingungen](${BASE_URL}/de/terms) und den [AV-Vertrag](${BASE_URL}/de/dpa). Monatlich kündbar.` : `By subscribing you accept the [Terms](${BASE_URL}/terms) and the [Data Processing Agreement](${BASE_URL}/dpa). Cancel any month.` } },

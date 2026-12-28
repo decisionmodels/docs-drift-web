@@ -10,7 +10,12 @@ import { expiringCache } from './cache.mjs';
 const { GH_APP_ID, GH_APP_SLUG, GH_CLIENT_ID, GH_CLIENT_SECRET, GH_PRIVATE_KEY_B64, GH_WEBHOOK_SECRET, DM_API_KEY } = process.env;
 export const ready = () => Boolean(GH_APP_ID && GH_APP_SLUG && GH_CLIENT_ID && GH_CLIENT_SECRET && GH_PRIVATE_KEY_B64 && GH_WEBHOOK_SECRET);
 export const installUrl = (state) => `https://github.com/apps/${GH_APP_SLUG}/installations/new${state ? `?state=${encodeURIComponent(state)}` : ''}`;
-export const publicApi = () => makeGitHub({ fetchImpl: (u, o) => fetch(u, { ...o, headers: { ...o.headers, ...(ready() ? { authorization: `Basic ${Buffer.from(`${GH_CLIENT_ID}:${GH_CLIENT_SECRET}`).toString('base64')}` } : {}) } }) });
+// Public pull requests, releases and commits for the free check: a read-only token of our own installation (higher limit), otherwise anonymous.
+export async function publicApi() {
+  const id = process.env.OWN_INSTALLATION;
+  if (ready() && id) try { return makeGitHub({ token: await installationToken(id, { contents: 'read', metadata: 'read', pull_requests: 'read' }) }); } catch (e) { log('public_token_failed', { status: e.status }); }
+  return makeGitHub({});
+}
 
 const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
 function jwt() {
@@ -18,14 +23,15 @@ function jwt() {
   return `${head}.${crypto.sign('RSA-SHA256', Buffer.from(head), Buffer.from(GH_PRIVATE_KEY_B64, 'base64').toString()).toString('base64url')}`;
 }
 const tokens = new Map();
-async function forInstallation(id) {
-  let t = tokens.get(id);
+async function installationToken(id, permissions) {
+  const key = id + (permissions ? ':read' : ''); let t = tokens.get(key);
   if (!t || t.exp < Date.now() + 300000) {
-    const r = await makeGitHub({ token: jwt() }).call(`/app/installations/${id}/access_tokens`, { method: 'POST', body: {} });
-    t = { token: r.token, exp: Date.parse(r.expires_at) }; tokens.set(id, t);
+    const r = await makeGitHub({ token: jwt() }).call(`/app/installations/${id}/access_tokens`, { method: 'POST', body: permissions ? { permissions } : {} });
+    t = { token: r.token, exp: Date.parse(r.expires_at) }; tokens.set(key, t);
   }
-  return makeGitHub({ token: t.token });
+  return t.token;
 }
+const forInstallation = async (id) => makeGitHub({ token: await installationToken(id) });
 
 export function validSignature(raw, header) {
   if (!header || !GH_WEBHOOK_SECRET) return false;

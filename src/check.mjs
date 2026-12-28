@@ -12,7 +12,7 @@ async function readChange(raw) {
   if (!s) throw new InputError('change_empty');
   if (!isUrl(s)) return s;
   const m = s.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull\/(\d+)|releases\/tag\/([^/?#]+)|compare\/([^?#]+)|commit\/([0-9a-f]{7,40}))/i);
-  const gh = publicApi();
+  const gh = await publicApi();
   try {
     if (m) {
       const o = { owner: m[1], repo: m[2] }, base = `/repos/${m[1]}/${m[2]}`;

@@ -1,7 +1,7 @@
 // The complete paid flow against simulated GitHub, Stripe and model servers. No network.
 import test from 'node:test'; import assert from 'node:assert/strict'; import crypto from 'node:crypto';
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
-Object.assign(process.env, { PORT: '0', BASE_URL: 'https://x.example', STATE_SECRET: 's', DM_API_KEY: 'k', STRIPE_KEY: 'sk', STRIPE_PRICE: 'price_1', GH_APP_ID: '1', GH_APP_SLUG: 'docs-drift-guard', GH_CLIENT_ID: 'cid', GH_CLIENT_SECRET: 'cs', GH_WEBHOOK_SECRET: 'wh', GH_PRIVATE_KEY_B64: Buffer.from(privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64') });
+Object.assign(process.env, { PORT: '0', BASE_URL: 'https://x.example', STATE_SECRET: 's', DM_API_KEY: 'k', STRIPE_KEY: 'sk', STRIPE_PRICE: 'price_1', GH_APP_ID: '1', GH_APP_SLUG: 'docs-drift-guard', GH_CLIENT_ID: 'cid', GH_CLIENT_SECRET: 'cs', GH_WEBHOOK_SECRET: 'wh', OWN_INSTALLATION: '99', GH_PRIVATE_KEY_B64: Buffer.from(privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64') });
 const PORT = 38000 + (process.pid % 2000); process.env.PORT = String(PORT);
 const real = globalThis.fetch, w = [], sub = { id: 'sub_1', status: 'active', metadata: { app: 'dm-kb-drift' } };
 let verdict = 0.97, prAge = 0, tree = [{ path: 'docs/billing.md', type: 'blob', size: 40 }], issues = [];
@@ -21,7 +21,8 @@ globalThis.fetch = async (url, o = {}) => {
   const p = u.pathname;
   if (p === '/login/oauth/access_token') return J(JSON.parse(b).code === 'good' ? { access_token: 't' } : { error: 'bad' });
   if (p === '/user/installations') return J({ installations: installs });
-  if (p.endsWith('/access_tokens')) return J({ token: 'it', expires_at: new Date(Date.now() + 36e5).toISOString() });
+  if (o.headers?.authorization?.startsWith('Basic')) return J({ message: 'Bad credentials' }, 401);
+  if (p.endsWith('/access_tokens')) return J({ token: /"permissions"/.test(b) ? 'public-read' : 'it', expires_at: new Date(Date.now() + 36e5).toISOString() });
   if (p === '/installation/repositories') return J({ repositories: [{ name: 'app', owner: { login: 'acme' }, default_branch: 'main', pushed_at: new Date(Date.now() - prAge).toISOString() }] });
   if (p === '/graphql') { const v = JSON.parse(b).variables; return J({ data: { repository: Object.fromEntries(Object.entries(v).filter(([k]) => /^e\d/.test(k)).map(([k, e]) => { const text = e.endsWith('docs-drift.yml') ? config : page; return [k.replace('e', 'f'), text === null ? null : { text, isBinary: false }]; })) } }); }
   const pr = { number: 3, state: 'open', draft: false, updated_at: new Date(Date.now() - prAge).toISOString(), merged_at: new Date().toISOString(), title: 'Shorter trial', body: '', html_url: 'https://github.com/acme/app/pull/3', head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { sha: 'def', ref: 'main', repo: { full_name: 'acme/app' } } };
@@ -41,10 +42,14 @@ const gh = await import('../src/github-app.mjs'); const { sign } = await import(
 const hook = (raw, secret = 'wh') => at('/github/webhook', { method: 'POST', body: raw, headers: { 'x-github-event': 'pull_request', 'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}` } });
 const event = JSON.stringify({ action: 'synchronize', installation: { id: 7 }, repository: { name: 'app', owner: { login: 'acme' } }, pull_request: { number: 3, draft: false } });
 
+test('free check reads a public pull request with our read-only token', async () => {
+  const r = await at('/api/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ change: 'https://github.com/acme/app/pull/3', docs: 'Your trial lasts 14 days.' }) });
+  assert.equal(r.status, 200); assert.equal((await r.json()).passages[0].status, 'contradicted'); assert.match(did('/installations/99/access_tokens')[0][2], /"contents":"read"/);
+});
 test('pricing leads to Stripe in one click', async () => {
   assert.match(await (await at('/pricing')).text(), /Start for €39 a month/);
   const r = await at('/checkout', form({ lang: 'de', utm_source: 'x' })); assert.equal(r.status, 303); assert.equal(r.headers.get('location'), 'https://checkout.stripe.com/c/pay/x');
-  const q = new URLSearchParams(did('/checkout/sessions')[0][2]); assert.equal(q.get('metadata[utm_source]'), 'x'); assert.equal(q.get('automatic_tax[enabled]'), 'true'); assert.match(q.get('success_url'), /\/de\/welcome/);
+  const q = new URLSearchParams(did('/checkout/sessions')[0][2]); assert.equal(q.get('metadata[utm_source]'), 'x'); assert.equal(q.get('automatic_tax[enabled]'), 'true'); assert.equal(q.get('adaptive_pricing[enabled]'), 'false'); assert.match(q.get('success_url'), /\/de\/welcome/);
 });
 test('no checks without a plan, no checks with a wrong signature', async () => {
   assert.deepEqual(await (await hook(event)).json(), { result: 'no_plan' }); assert.equal((await hook(event, 'other')).status, 401);
