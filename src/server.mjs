@@ -78,7 +78,7 @@ async function handle(req, res) {
       const m = { name: 'Docs Drift Guard', url: BASE, description: 'Finds docs and help center passages that a pull request makes outdated.', public: true, hook_attributes: { url: `${BASE}/github/webhook`, active: true }, redirect_url: `${BASE}/setup/done`, callback_urls: [`${BASE}/github/callback`], request_oauth_on_install: true, default_permissions: { contents: 'read', metadata: 'read', pull_requests: 'write', issues: 'write', checks: 'write' }, default_events: ['pull_request'] };
       return send(res, ...simple('en', 'Create the GitHub App', `<form method="post" action="https://github.com/organizations/decisionmodels/settings/apps/new?state=${h(sign({ setup: 1 }, 36e5))}"><input type="hidden" name="manifest" value="${h(JSON.stringify(m))}"><button class="btn">Continue to GitHub</button></form>`));
     }
-    if (p === '/setup/done' && unsign(u.searchParams.get('state'))?.setup) { setupCode = u.searchParams.get('code'); return send(res, ...simple('en', 'Done', '<p>The app has been created. You can close this tab.</p>')); }
+    if (p === '/setup/done' && !gh.ready() && unsign(u.searchParams.get('state'), true)?.setup) { setupCode = u.searchParams.get('code'); return send(res, ...simple('en', 'Done', '<p>The app has been created. You can close this tab.</p>')); }
     if (process.env.SETUP_TOKEN && p === `/setup/${process.env.SETUP_TOKEN}/code`) { const c = setupCode; setupCode = null; return json(res, 200, { code: c }); }
   }
   if (req.method === 'POST' && p === '/api/check') {

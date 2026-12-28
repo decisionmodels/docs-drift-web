@@ -21,8 +21,8 @@ export async function limited(fn, prio = 0) {
 const SECRET = process.env.STATE_SECRET || crypto.randomBytes(32).toString('hex');
 const mac = (s) => crypto.createHmac('sha256', SECRET).update(s).digest('base64url');
 export function sign(data, ttl = 864e5) { const b = Buffer.from(JSON.stringify({ ...data, exp: Date.now() + ttl })).toString('base64url'); return `${b}.${mac(b)}`; }
-export function unsign(s) {
+export function unsign(s, anyAge = false) {
   const [b, m] = String(s || '').split('.'); if (!b || !m) return null;
   const a = Buffer.from(mac(b)), c = Buffer.from(m); if (a.length !== c.length || !crypto.timingSafeEqual(a, c)) return null;
-  const d = JSON.parse(Buffer.from(b, 'base64url')); return d.exp > Date.now() ? d : null;
+  const d = JSON.parse(Buffer.from(b, 'base64url')); return anyAge || d.exp > Date.now() ? d : null;
 }
