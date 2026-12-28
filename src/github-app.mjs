@@ -118,7 +118,8 @@ export async function weeklyAll(only) {
   for (const id of (await stripe.plans(true)).keys()) {
     if (only && id !== only) continue;
     enqueue({ kind: 'weekly', key: `weekly:${id}`, run: async () => { // reading the repository list is retried like the check itself
-      for (const r of await repos(await forInstallation(id))) if (Date.parse(r.pushed) > Date.now() - 8 * 864e5) enqueue({ kind: 'weekly', key: `weekly:${r.owner}/${r.repo}`, run: () => runWeekly(id, r, r.branch), giveUp: () => weeklyFailed(id, r) });
+      const gh = await forInstallation(id), week = Date.now() - 8 * 864e5; // a release can also appear without a push
+      for (const r of await repos(gh)) if (Date.parse(r.pushed) > week || (await gh.releases(r, new Date(week).toISOString())).length) enqueue({ kind: 'weekly', key: `weekly:${r.owner}/${r.repo}`, run: () => runWeekly(id, r, r.branch), giveUp: () => weeklyFailed(id, r) });
     } });
   }
 }

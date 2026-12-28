@@ -4,7 +4,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 Object.assign(process.env, { PORT: '0', BASE_URL: 'https://x.example', STATE_SECRET: 's', DM_API_KEY: 'k', STRIPE_KEY: 'sk', STRIPE_PRICE: 'price_1', GH_APP_ID: '1', GH_APP_SLUG: 'docs-drift-guard', GH_CLIENT_ID: 'cid', GH_CLIENT_SECRET: 'cs', GH_WEBHOOK_SECRET: 'wh', OWN_INSTALLATION: '99', GH_PRIVATE_KEY_B64: Buffer.from(privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64') });
 const PORT = 38000 + (process.pid % 2000); process.env.PORT = String(PORT);
 const real = globalThis.fetch, w = [], sub = { id: 'sub_1', status: 'active', metadata: { app: 'dm-kb-drift' } };
-const sub2 = { id: 'sub_2', status: 'active', metadata: { app: 'dm-kb-drift' } }; let down = false, head = 'abc', onDiff = null, labelled = [], gone = [];
+const sub2 = { id: 'sub_2', status: 'active', metadata: { app: 'dm-kb-drift' } }; let down = false, head = 'abc', onDiff = null, labelled = [], gone = [], releases = [];
 let verdict = 0.97, prAge = 0, tree = [{ path: 'docs/billing.md', type: 'blob', size: 40 }], issues = [];
 let installs = [{ id: 7, account: { login: 'acme' } }], config = null, page = '# Billing\n\nYour trial lasts 14 days.';
 const J = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status });
@@ -35,6 +35,7 @@ globalThis.fetch = async (url, o = {}) => {
   if (/\/pulls$/.test(p)) return J([pr]);
   if (/\/git\/trees\//.test(p)) return J({ tree });
   if (/\/issues$/.test(p) && m === 'GET') return J(u.searchParams.get('state') === 'open' ? issues : labelled);
+  if (/\/releases$/.test(p)) return J(releases);
   if (/check-runs$/.test(p)) return J(m === 'GET' ? { total_count: 0 } : { id: 1 });
   return J(m === 'GET' ? [] : { id: 9, number: 9 });
 };
@@ -138,6 +139,13 @@ test('an incomplete weekly check says so and leaves the older report open', asyn
 });
 test('a week without findings writes nothing and closes nothing', async () => {
   tree = tree.slice(0, 300); w.length = 0; await gh.weeklyAll(); await until(() => gh.queueSize() === 0); assert.deepEqual(w.filter((x) => /issues/.test(x[1])), []);
+});
+test('weekly: a quiet repository is checked only if it has a new release', async () => {
+  const [v, t] = [verdict, tree]; verdict = 0.97; tree = [{ path: 'docs/billing.md', type: 'blob', size: 40 }]; prAge = 30 * 864e5; w.length = 0;
+  await gh.weeklyAll(); await until(() => gh.queueSize() === 0); assert.equal(did('/issues').length, 0);
+  releases = [{ name: 'v2', published_at: new Date().toISOString(), html_url: 'https://github.com/acme/app/releases/v2', body: '- The trial now lasts 7 days.' }];
+  await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length); assert.match(JSON.parse(did('/repos/acme/app/issues')[0][2]).title, /1 passage to review/);
+  verdict = v; tree = t; prAge = 0; releases = [];
 });
 test('broken settings in the weekly run are named', async () => {
   config = 'threshold: 60'; w.length = 0; await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length); assert.match(did('/repos/acme/app/issues')[0][2], /between 0 and 1/); config = null;
