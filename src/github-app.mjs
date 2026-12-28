@@ -58,7 +58,7 @@ export const queueSize = () => queue.size + running;
 function pump() {
   while (running < 2 && queue.size) {
     const [key, job] = queue.entries().next().value; queue.delete(key); running++;
-    job.run().catch((e) => log('job_failed', { kind: job.kind, error: e.name, status: e.status })).finally(() => { running--; pump(); });
+    job.run().catch((e) => { log('job_failed', { kind: job.kind, error: e.name, status: e.status }); job.tries = (job.tries || 0) + 1; if (job.kind === 'weekly' && job.tries < 4) setTimeout(() => enqueue(job), 600000 * job.tries).unref(); }).finally(() => { running--; pump(); });
   }
 }
 const configOf = async (gh, o, ref) => parseConfig(await gh.file(o, ref, '.github/docs-drift.yml'));
@@ -85,15 +85,21 @@ async function repos(gh) {
   for (let p = 1; p <= 20; p++) { const l = await gh.call(`/installation/repositories?per_page=100&page=${p}`); out.push(...l.repositories.filter((r) => !r.archived && !r.disabled)); if (l.repositories.length < 100) break; }
   return out.map((r) => ({ owner: r.owner.login, repo: r.name, branch: r.default_branch, pushed: r.pushed_at }));
 }
+const INCOMPLETE = 'check incomplete';
 async function runWeekly(installation, o, branch) {
   const gh = await forInstallation(installation);
   const last = await gh.call(`/repos/${o.owner}/${o.repo}/issues?state=all&labels=${LABEL}&per_page=1`).catch(() => []);
   if (last[0] && Date.parse(last[0].created_at) > Date.now() - 3 * 864e5) return;
-  const c = client();
-  const r = await weekly({ gh, o, branch, client: c, config: await configOf(gh, o, branch), reader, cache });
-  const unread = stateOf(r) === 'unread', n = r.findings.length;
-  await gh.replaceIssue(o, LABEL, `Docs drift report, ${new Date().toISOString().slice(0, 10)}: ${unread ? 'docs could not be read' : `${n} ${n === 1 ? 'passage' : 'passages'} to review`}`, n || unread ? renderWeekly(o, r) : null);
-  log('weekly_done', { findings: r.findings.length, prs: r.prs, pages: r.pages, tokens: c.usage.inputTokens });
+  const post = (what, body) => gh.report(o, LABEL, `Docs drift report, ${new Date().toISOString().slice(0, 10)}: ${what}`, body, (i) => i.title.endsWith(INCOMPLETE));
+  const c = client(); let config;
+  try { config = await configOf(gh, o, branch); } catch (e) { if (!(e instanceof ConfigError)) throw e; return post(INCOMPLETE, `The documentation was **not checked** this week.\n\n${e.message}`); }
+  const r = await weekly({ gh, o, branch, client: c, config, reader, cache });
+  const state = stateOf(r), n = r.findings.length;
+  // Reports with findings stay open until somebody closes them. Notices about an incomplete check replace each other.
+  // A repository without docs and without settings gets no weekly notice, and a week without product changes needs no report.
+  const incomplete = r.stats.changes > 0 && (['unread', 'partial'].includes(state) || (state === 'no-docs' && config.docs.length + config.docsUrls.length > 0));
+  if (n || incomplete) await post(n ? `${n} ${n === 1 ? 'passage' : 'passages'} to review` : INCOMPLETE, renderWeekly(o, r));
+  log('weekly_done', { state, findings: r.findings.length, prs: r.prs, pages: r.pages, tokens: c.usage.inputTokens });
 }
 export async function weeklyAll(only) {
   for (const id of (await stripe.plans(true)).keys()) {
@@ -102,20 +108,25 @@ export async function weeklyAll(only) {
     catch (e) { log('weekly_failed', { error: e.name, status: e.status }); }
   }
 }
-// Open pull requests without our check run: after an installation, a new plan or a restart.
+// Open pull requests without our check run. The first pass after an installation, a new plan or a restart covers all of them,
+// later passes only repositories and pull requests with activity in the last two days.
+const swept = new Set();
 export async function catchUp(only) {
   for (const id of (await stripe.plans()).keys()) {
     if (only && id !== only) continue;
     try {
-      const gh = await forInstallation(id);
+      const gh = await forInstallation(id), full = Boolean(only) || !swept.has(id), old = (t) => !full && Date.parse(t) < Date.now() - 2 * 864e5;
       for (const r of await repos(gh)) {
-        if (Date.parse(r.pushed) < Date.now() - 2 * 864e5) continue;
-        for (const pr of await gh.call(`/repos/${r.owner}/${r.repo}/pulls?state=open&sort=updated&direction=desc&per_page=10`)) {
-          if (pr.draft || Date.parse(pr.updated_at) < Date.now() - 2 * 864e5) continue;
+        if (old(r.pushed)) continue;
+        const open = [];
+        for (let p = 1; p <= 20; p++) { const l = await gh.call(`/repos/${r.owner}/${r.repo}/pulls?state=open&sort=updated&direction=desc&per_page=100&page=${p}`); open.push(...l); if (l.length < 100 || old(l.at(-1).updated_at)) break; }
+        for (const pr of open) {
+          if (pr.draft || old(pr.updated_at)) continue;
           const c = await gh.call(`/repos/${r.owner}/${r.repo}/commits/${pr.head.sha}/check-runs?check_name=${encodeURIComponent('Docs drift')}`);
           if (!c.total_count && !queue.has(`${r.owner}/${r.repo}#${pr.number}`)) enqueue(pullJob(id, r, pr.number));
         }
       }
+      swept.add(id);
     } catch (e) { log('catchup_failed', { error: e.name, status: e.status }); }
   }
 }

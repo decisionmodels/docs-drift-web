@@ -4,6 +4,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 Object.assign(process.env, { PORT: '0', BASE_URL: 'https://x.example', STATE_SECRET: 's', DM_API_KEY: 'k', STRIPE_KEY: 'sk', STRIPE_PRICE: 'price_1', GH_APP_ID: '1', GH_APP_SLUG: 'docs-drift-guard', GH_CLIENT_ID: 'cid', GH_CLIENT_SECRET: 'cs', GH_WEBHOOK_SECRET: 'wh', GH_PRIVATE_KEY_B64: Buffer.from(privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64') });
 const PORT = 38000 + (process.pid % 2000); process.env.PORT = String(PORT);
 const real = globalThis.fetch, w = [], sub = { id: 'sub_1', status: 'active', metadata: { app: 'dm-kb-drift' } };
+let verdict = 0.97, prAge = 0, tree = [{ path: 'docs/billing.md', type: 'blob', size: 40 }], issues = [];
 let installs = [{ id: 7, account: { login: 'acme' } }], config = null, page = '# Billing\n\nYour trial lasts 14 days.';
 const J = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status });
 globalThis.fetch = async (url, o = {}) => {
@@ -16,17 +17,18 @@ globalThis.fetch = async (url, o = {}) => {
     if (u.pathname.endsWith('/subscriptions/sub_1')) { if (m === 'POST') for (const [k, v] of new URLSearchParams(b)) sub.metadata[k.match(/\[(\w+)\]/)[1]] = v; return J(sub); }
     if (u.pathname.endsWith('/subscriptions')) return J({ data: [sub], has_more: false });
   }
-  if (u.hostname === 'api.decisionmodels.io') { const q = JSON.parse(b).questions; return J({ answers: Object.fromEntries(Object.entries(q).map(([k, x]) => [k, x.criteria?.contradicted ? { choice: 'contradicted', probabilities: { contradicted: 0.97, outdated: 0.01, ok: 0.02 } } : { choice: Object.keys(x.criteria)[0], probabilities: {} }])) }); }
+  if (u.hostname === 'api.decisionmodels.io') { const q = JSON.parse(b).questions; return J({ answers: Object.fromEntries(Object.entries(q).map(([k, x]) => [k, x.criteria?.contradicted ? { choice: 'contradicted', probabilities: { contradicted: verdict, outdated: 0.01, ok: 0.99 - verdict } } : { choice: Object.keys(x.criteria)[0], probabilities: {} }])) }); }
   const p = u.pathname;
   if (p === '/login/oauth/access_token') return J(JSON.parse(b).code === 'good' ? { access_token: 't' } : { error: 'bad' });
   if (p === '/user/installations') return J({ installations: installs });
   if (p.endsWith('/access_tokens')) return J({ token: 'it', expires_at: new Date(Date.now() + 36e5).toISOString() });
-  if (p === '/installation/repositories') return J({ repositories: [{ name: 'app', owner: { login: 'acme' }, default_branch: 'main', pushed_at: new Date().toISOString() }] });
+  if (p === '/installation/repositories') return J({ repositories: [{ name: 'app', owner: { login: 'acme' }, default_branch: 'main', pushed_at: new Date(Date.now() - prAge).toISOString() }] });
   if (p === '/graphql') { const v = JSON.parse(b).variables; return J({ data: { repository: Object.fromEntries(Object.entries(v).filter(([k]) => /^e\d/.test(k)).map(([k, e]) => { const text = e.endsWith('docs-drift.yml') ? config : page; return [k.replace('e', 'f'), text === null ? null : { text, isBinary: false }]; })) } }); }
-  const pr = { number: 3, state: 'open', draft: false, updated_at: new Date().toISOString(), merged_at: new Date().toISOString(), title: 'Shorter trial', body: '', html_url: 'https://github.com/acme/app/pull/3', head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { sha: 'def', ref: 'main', repo: { full_name: 'acme/app' } } };
+  const pr = { number: 3, state: 'open', draft: false, updated_at: new Date(Date.now() - prAge).toISOString(), merged_at: new Date().toISOString(), title: 'Shorter trial', body: '', html_url: 'https://github.com/acme/app/pull/3', head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { sha: 'def', ref: 'main', repo: { full_name: 'acme/app' } } };
   if (/\/pulls\/3$/.test(p)) return /diff/.test(o.headers?.accept || '') ? J('diff --git a/src/t.js b/src/t.js\n@@ -1 +1 @@\n-trialDays = 14\n+trialDays = 7') : J(pr);
   if (/\/pulls$/.test(p)) return J([pr]);
-  if (/\/git\/trees\//.test(p)) return J({ tree: [{ path: 'docs/billing.md', type: 'blob', size: 40 }] });
+  if (/\/git\/trees\//.test(p)) return J({ tree });
+  if (/\/issues$/.test(p) && m === 'GET') return J(u.searchParams.get('state') === 'open' ? issues : []);
   if (/check-runs$/.test(p)) return J(m === 'GET' ? { total_count: 0 } : { id: 1 });
   return J(m === 'GET' ? [] : { id: 9, number: 9 });
 };
@@ -58,7 +60,8 @@ test('a foreign or unknown installation is refused', async () => {
   assert.equal((await at(`/github/callback?code=good&installation_id=8&state=${connectUrl}`)).status, 400);
   assert.equal((await at('/github/connect', form({ t: 'x.y' }))).status, 400); assert.equal(sub.metadata.installation_id, undefined);
 });
-test('several accounts: the customer chooses, then open pull requests are checked at once', async () => {
+test('several accounts: the customer chooses, then open pull requests are checked at once, old ones too', async () => {
+  prAge = 40 * 864e5;
   installs = [{ id: 7, account: { login: 'acme' } }, { id: 8, account: { login: 'other' } }];
   const html = await (await at(`/github/callback?code=good&state=${connectUrl}`)).text(); assert.match(html, /Which account/);
   const t = [...html.matchAll(/name="t" value="([^"]+)"/g)].map((m) => m[1]); assert.equal(t.length, 2);
@@ -66,7 +69,7 @@ test('several accounts: the customer chooses, then open pull requests are checke
   assert.equal((await at('/github/connect', form({ t: t[1] }))).status, 400); assert.equal(sub.metadata.installation_id, '7');
   await until(() => did('/repos/acme/app/check-runs').length);
   const c = JSON.parse(did('/issues/3/comments')[0][2]).body; assert.match(c, /1 passage looks out of date/); assert.match(c, /docs\/billing\.md:3/);
-  const run = JSON.parse(did('/check-runs')[0][2]); assert.equal(run.conclusion, 'neutral'); assert.equal(run.head_sha, 'abc');
+  const run = JSON.parse(did('/check-runs')[0][2]); assert.equal(run.conclusion, 'neutral'); assert.equal(run.head_sha, 'abc'); prAge = 0;
 });
 test('a connected account cannot buy twice', async () => {
   const n = did('/checkout/sessions').length; assert.match(await (await at('/checkout', form({ i: sign({ inst: '7', account: 'acme' }) }))).text(), /You are all set/); assert.equal(did('/checkout/sessions').length, n);
@@ -79,6 +82,18 @@ test('webhook checks a push; broken settings are named and not checked', async (
 test('weekly report becomes an issue', async () => {
   w.length = 0; await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length);
   const i = JSON.parse(did('/repos/acme/app/issues')[0][2]); assert.match(i.title, /1 passage to review/); assert.deepEqual(i.labels, ['docs-drift']); assert.match(i.body, /#3/);
+});
+test('an incomplete weekly check says so and leaves the older report open', async () => {
+  issues = [{ number: 41, title: 'Docs drift report, 2026-12-21: 2 passages to review', user: { type: 'Bot' }, created_at: '2026-12-21' }, { number: 42, title: 'Docs drift report, 2026-12-14: check incomplete', user: { type: 'Bot' }, created_at: '2026-12-14' }];
+  verdict = 0.02; tree = Array.from({ length: 501 }, (_, i) => ({ path: `docs/p${i}.md`, type: 'blob', size: 40 })); w.length = 0;
+  await gh.weeklyAll(); await until(() => w.some((x) => x[1].endsWith('/issues/42')) && did('/repos/acme/app/issues').length);
+  const i = JSON.parse(did('/repos/acme/app/issues')[0][2]); assert.match(i.title, /check incomplete$/); assert.match(i.body, /1 page was over the page limit/); assert.ok(!w.some((x) => x[1].endsWith('/issues/41')));
+});
+test('a week without findings writes nothing and closes nothing', async () => {
+  tree = tree.slice(0, 300); w.length = 0; await gh.weeklyAll(); await until(() => gh.queueSize() === 0); assert.deepEqual(w.filter((x) => /issues/.test(x[1])), []);
+});
+test('broken settings in the weekly run are named', async () => {
+  config = 'threshold: 60'; w.length = 0; await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length); assert.match(did('/repos/acme/app/issues')[0][2], /between 0 and 1/); config = null;
 });
 test('a cancelled plan stops the checks', async () => {
   sub.status = 'canceled'; await (await import('../src/stripe.mjs')).plans(true); assert.deepEqual(await (await hook(event)).json(), { result: 'no_plan' });
