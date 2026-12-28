@@ -30,6 +30,7 @@ ignore:
   - docs/archive/**
 threshold: 0.6</code></pre><p>${de ? 'Fragen? Schreiben Sie an' : 'Questions? Write to'} ${mail}.</p>`); };
 
+const INDEXNOW = '6b4779beb742840f39a0668f43476a4b';
 let day = '', dayCount = 0;
 const DAILY = Number(process.env.DEMO_DAILY_LIMIT || 3000);
 let setupCode = null;
@@ -53,6 +54,7 @@ async function handle(req, res) {
     if (html) return send(res, 200, html, undefined, { 'cache-control': 'public, max-age=300' });
     if (p === '/robots.txt') return send(res, 200, `User-agent: *\nDisallow: /welcome\nDisallow: /github/\n\nSitemap: ${BASE}/sitemap.xml\n`, 'text/plain; charset=utf-8');
     if (p === '/sitemap.xml') return send(res, 200, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${ROUTES.flatMap((r) => r.map((x) => `<url><loc>${BASE}${x}</loc><lastmod>2026-12-28</lastmod><xhtml:link rel="alternate" hreflang="en" href="${BASE}${r[0]}"/><xhtml:link rel="alternate" hreflang="de" href="${BASE}${r[1]}"/></url>`)).join('\n')}\n</urlset>\n`, 'application/xml; charset=utf-8');
+    if (p === `/${INDEXNOW}.txt`) return send(res, 200, INDEXNOW, 'text/plain; charset=utf-8'); // public proof for search engines, not a secret
     if (p === '/llms.txt') return send(res, 200, `# Docs Drift Guard\n\n> Finds documentation and help center passages that a pull request or release makes outdated. Free check on the website, open source GitHub Action, hosted GitHub App for EUR 39 per month plus VAT.\n\n- [Free check](${BASE}/)\n- [GitHub Action setup](${BASE}/github-action-docs-check)\n- [Pricing](${BASE}/pricing)\n- [Docs drift detector](${BASE}/docs-drift-detector)\n- [Help center audit and checklist](${BASE}/help-center-freshness-audit)\n- [Comparison with Ferndesk](${BASE}/ferndesk-alternative)\n- [Source code of the Action](${REPO})\n\n## Workflow file\n\n\`\`\`yaml\n${YAML}\`\`\`\n`, 'text/plain; charset=utf-8');
     if (p === '/bot') return send(res, ...simple('en', 'DocsDriftGuard bot', `<p>Our server opens a page only when a visitor enters its address in the free check, or when a customer lists it as their own documentation. It reads robots.txt, sends the user agent <code>DocsDriftGuard/1.0</code> and does not follow links. To block it, add this to your robots.txt:</p><pre><code>User-agent: DocsDriftGuard\nDisallow: /</code></pre><p>Contact: ${mail}</p>`));
     if (p === '/welcome' || p === '/de/welcome') {

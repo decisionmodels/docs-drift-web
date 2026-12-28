@@ -1,5 +1,5 @@
 // Stripe is the only record of who has a plan. The GitHub installation id is stored as subscription metadata.
-const { STRIPE_KEY, STRIPE_PRICE, STRIPE_PORTAL_URL = '', BASE_URL = 'http://localhost:3000' } = process.env;
+const { STRIPE_KEY, STRIPE_PRICE, STRIPE_PORTAL_URL = '', OWN_INSTALLATION = '', BASE_URL = 'http://localhost:3000' } = process.env;
 export const portalUrl = STRIPE_PORTAL_URL;
 export const checkoutReady = () => Boolean(STRIPE_KEY && STRIPE_PRICE);
 
@@ -52,6 +52,7 @@ export async function plans(fresh = false) { // installation id -> subscription
     for (const s of l.data) if (LIVE.has(s.status) && s.metadata.installation_id) map.set(s.metadata.installation_id, { id: s.id, account: s.metadata.github_account });
     after = l.has_more ? l.data.at(-1).id : null;
   } while (after);
+  if (OWN_INSTALLATION) map.set(OWN_INSTALLATION, { id: 'own', account: 'decisionmodels' }); // our own public example repository
   cache = { at: Date.now(), map };
   return map;
 }
