@@ -34,6 +34,13 @@ let day = '', dayCount = 0;
 const DAILY = Number(process.env.DEMO_DAILY_LIMIT || 3000);
 let setupCode = null;
 
+// Links a paid plan to one installation. A plan that is already linked to another installation stays as it is.
+async function connect(subId, v) {
+  const s = await stripe.getSubscription(subId);
+  if (!stripe.LIVE.has(s.status) || (s.metadata.installation_id && s.metadata.installation_id !== v.id)) return false;
+  await stripe.bind(subId, v.id, v.account); await stripe.plans(true); gh.catchUp(v.id).catch(() => {}); log('bound'); return true;
+}
+
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x'); let p = u.pathname; const get = req.method === 'GET' || req.method === 'HEAD';
   if (get && FILES[p]) return send(res, 200, FILES[p].body, FILES[p].type, { 'cache-control': u.search || p.startsWith('/fonts') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600' });
@@ -53,20 +60,19 @@ async function handle(req, res) {
       const sub = stripe.checkoutReady() ? await stripe.paidSession(u.searchParams.get('session_id')) : null;
       if (!sub) return send(res, ...simple(lang, de ? 'Bestellung nicht gefunden' : 'Order not found', `<p>${de ? 'Bitte öffnen Sie den Link aus der Bestellung noch einmal oder schreiben Sie an' : 'Please open the link from your order again, or write to'} ${mail}.</p>`, 404));
       if (sub.metadata.installation_id) { gh.catchUp(sub.metadata.installation_id).catch(() => {}); return send(res, ...done(lang, sub.metadata.github_account)); }
-      return send(res, ...simple(lang, de ? 'Danke. Ein Schritt fehlt noch.' : 'Thank you. One step left.', `<p class="lead">${de ? 'Installieren Sie die GitHub App und wählen Sie die Repositories aus, die geprüft werden sollen.' : 'Install the GitHub App and choose the repositories you want to check.'}</p><p><a class="btn" href="${h(gh.installUrl(sign({ sub: sub.id, lang }, 7 * 864e5)))}">${de ? 'GitHub App installieren' : 'Install the GitHub App'}</a></p><p class="fine">${de ? 'Muss in Ihrer Organisation jemand anderes zustimmen? Speichern Sie diese Seite als Lesezeichen und öffnen Sie sie nach der Freigabe erneut.' : 'Does someone else in your organisation have to approve it? Bookmark this page and open it again after the approval.'}</p>`));
+      return send(res, ...simple(lang, de ? 'Danke. Ein Schritt fehlt noch.' : 'Thank you. One step left.', `<p class="lead">${de ? 'Installieren Sie die GitHub App und wählen Sie die Repositories aus, die geprüft werden sollen.' : 'Install the GitHub App and choose the repositories you want to check.'}</p><p><a class="btn" href="${h(gh.installUrl(sign({ sub: sub.id, lang }, 7 * 864e5)))}">${de ? 'GitHub App installieren' : 'Install the GitHub App'}</a></p><p class="fine">${de ? 'Muss in Ihrer Organisation jemand anderes zustimmen? Speichern Sie diese Seite als Lesezeichen und öffnen Sie sie nach der Freigabe erneut.' : 'Does someone else in your organisation have to approve it? Bookmark this page and open it again after the approval.'} <a href="${h(gh.authorizeUrl(sign({ sub: sub.id, lang }, 7 * 864e5)))}">${de ? 'Die App ist schon installiert' : 'The app is already installed'}</a></p>`));
     }
     if (p === '/github/callback') {
       if (rateLimit('cb', ipOf(req), 20, 3600000)) return send(res, ...simple('en', 'Please try again later', '', 429));
       const st = unsign(u.searchParams.get('state')), l = st?.lang === 'de' ? 'de' : 'en', d = l === 'de', inst = u.searchParams.get('installation_id'), code = u.searchParams.get('code');
       if (!inst && u.searchParams.get('setup_action') === 'request') return send(res, ...simple(l, d ? 'Anfrage gesendet' : 'Request sent', `<p class="lead">${d ? 'Ein Admin Ihrer Organisation muss die App freigeben. Öffnen Sie danach die Seite aus Ihrer Bestellung noch einmal.' : 'An admin of your organisation has to approve the app. After that, open the page from your order again.'}</p>`));
-      const v = code && /^\d+$/.test(inst || '') && gh.ready() ? await gh.verifyInstallation(code, inst).catch(() => null) : null;
-      if (!v) return send(res, ...simple(l, d ? 'Installation nicht bestätigt' : 'Installation not confirmed', `<p>${d ? 'GitHub hat die Installation nicht bestätigt. Bitte starten Sie noch einmal über die Seite aus Ihrer Bestellung oder schreiben Sie an' : 'GitHub did not confirm the installation. Please start again from the page of your order, or write to'} ${mail}.</p>`, 400));
-      if (st?.sub) {
-        const s = await stripe.getSubscription(st.sub);
-        if (stripe.LIVE.has(s.status) && (!s.metadata.installation_id || s.metadata.installation_id === v.id)) { await stripe.bind(st.sub, v.id, v.account); await stripe.plans(true); gh.catchUp(v.id).catch(() => {}); log('bound'); return send(res, ...done(l, v.account)); }
-      }
+      const seen = code && gh.ready() ? await gh.userInstallations(code).catch(() => []) : [], mine = inst ? seen.filter((x) => x.id === inst) : st?.sub ? seen : [];
+      if (!mine.length) return send(res, ...simple(l, d ? 'Installation nicht bestätigt' : 'Installation not confirmed', `<p>${d ? 'GitHub hat keine Installation bestätigt. Bitte starten Sie noch einmal über die Seite aus Ihrer Bestellung oder schreiben Sie an' : 'GitHub did not confirm an installation. Please start again from the page of your order, or write to'} ${mail}.</p>`, 400));
+      if (mine.length > 1) return send(res, ...simple(l, d ? 'Für welches Konto gilt der Tarif?' : 'Which account is the plan for?', mine.map((x) => `<form method="post" action="/github/connect" style="margin-bottom:12px"><input type="hidden" name="t" value="${h(sign({ sub: st.sub, inst: x.id, account: x.account, lang: l }, 36e5))}"><button class="btn alt">${h(x.account)}</button></form>`).join('')));
+      const v = mine[0];
+      if (st?.sub && await connect(st.sub, v)) return send(res, ...done(l, v.account));
       if ((await stripe.plans(true)).has(v.id)) { gh.catchUp(v.id).catch(() => {}); return send(res, ...done(l, v.account)); }
-      return send(res, ...simple(l, 'The app is installed', `<p class="lead">Start the plan to switch on the checks for <b>${h(v.account)}</b>.</p><form method="post" action="/checkout"><input type="hidden" name="lang" value="${l}"><input type="hidden" name="i" value="${h(sign({ inst: v.id, account: v.account }))}"><button class="btn">Start for €39 a month</button></form><p class="fine">Plus VAT. For businesses. Cancel any month.</p>`));
+      return send(res, ...simple(l, d ? 'Die App ist installiert' : 'The app is installed', `<p class="lead">${d ? `Starten Sie den Tarif, um die Prüfungen für <b>${h(v.account)}</b> einzuschalten.` : `Start the plan to switch on the checks for <b>${h(v.account)}</b>.`}</p><form method="post" action="/checkout"><input type="hidden" name="lang" value="${l}"><input type="hidden" name="i" value="${h(sign({ inst: v.id, account: v.account }))}"><button class="btn">${d ? 'Für 39 € im Monat starten' : 'Start for €39 a month'}</button></form><p class="fine">${d ? 'Zzgl. USt. Für Unternehmen. Monatlich kündbar.' : 'Plus VAT. For businesses. Cancel any month.'}</p>`));
     }
     if (process.env.SETUP_TOKEN && p === `/setup/${process.env.SETUP_TOKEN}` && !gh.ready()) {
       const m = { name: 'Docs Drift Guard', url: BASE, description: 'Finds docs and help center passages that a pull request makes outdated.', public: true, hook_attributes: { url: `${BASE}/github/webhook`, active: true }, redirect_url: `${BASE}/setup/done`, callback_urls: [`${BASE}/github/callback`], request_oauth_on_install: true, default_permissions: { contents: 'read', metadata: 'read', pull_requests: 'write', issues: 'write', checks: 'write' }, default_events: ['pull_request'] };
@@ -93,8 +99,15 @@ async function handle(req, res) {
     const f = new URLSearchParams((await body(req, 5000)).toString()), l = f.get('lang') === 'de' ? 'de' : 'en';
     if (!hostedOpen()) return go(res, l === 'de' ? '/de/pricing' : '/pricing');
     if (rateLimit('checkout', ipOf(req), 10, 3600000)) return send(res, ...simple(l, l === 'de' ? 'Bitte später erneut versuchen' : 'Please try again later', '', 429));
-    const i = unsign(f.get('i')), campaign = Object.fromEntries(['utm_source', 'utm_medium', 'utm_campaign'].filter((k) => f.get(k)).map((k) => [k, f.get(k).slice(0, 60)]));
+    const i = unsign(f.get('i'));
+    if (i?.inst && (await stripe.plans(true)).has(i.inst)) return send(res, ...done(l, i.account)); // no second plan for the same account
+    const campaign = Object.fromEntries(['utm_source', 'utm_medium', 'utm_campaign'].filter((k) => f.get(k)).map((k) => [k, f.get(k).slice(0, 60)]));
     return go(res, (await stripe.createCheckout({ lang: l, installation: i?.inst, account: i?.account, campaign })).url);
+  }
+  if (req.method === 'POST' && p === '/github/connect') {
+    const t = unsign(new URLSearchParams((await body(req, 5000)).toString()).get('t')), l = t?.lang === 'de' ? 'de' : 'en';
+    if (t?.sub && t.inst && await connect(t.sub, { id: t.inst, account: t.account })) return send(res, ...done(l, t.account));
+    return send(res, ...simple(l, l === 'de' ? 'Nicht verbunden' : 'Not connected', `<p>${l === 'de' ? 'Der Link ist abgelaufen oder der Tarif gehört schon zu einem anderen Konto. Schreiben Sie an' : 'The link has expired, or the plan already belongs to another account. Write to'} ${mail}.</p>`, 400));
   }
   if (req.method === 'POST' && p === '/github/webhook') {
     const raw = await body(req, 26e6);

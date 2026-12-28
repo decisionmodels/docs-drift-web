@@ -33,18 +33,18 @@ export function validSignature(raw, header) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-// The user who comes back from GitHub must be able to see the installation. The token is used once and dropped.
-export async function verifyInstallation(code, installationId) {
-  const r = await fetch('https://github.com/login/oauth/access_token', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ client_id: GH_CLIENT_ID, client_secret: GH_CLIENT_SECRET, code }), signal: AbortSignal.timeout(15000) }).then((x) => x.json());
-  if (!r.access_token) return null;
-  const gh = makeGitHub({ token: r.access_token });
+// Only installations the returning user can see on GitHub count. The token is used once and dropped.
+export const authorizeUrl = (state) => `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(GH_CLIENT_ID)}&state=${encodeURIComponent(state)}`;
+export async function userInstallations(code, fetchImpl = fetch) {
+  const r = await fetchImpl('https://github.com/login/oauth/access_token', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ client_id: GH_CLIENT_ID, client_secret: GH_CLIENT_SECRET, code }), signal: AbortSignal.timeout(15000) }).then((x) => x.json());
+  if (!r.access_token) return [];
+  const gh = makeGitHub({ token: r.access_token, fetchImpl }), out = [];
   for (let p = 1; p <= 10; p++) {
     const l = await gh.call(`/user/installations?per_page=100&page=${p}`);
-    const hit = l.installations.find((i) => String(i.id) === String(installationId));
-    if (hit) return { id: String(hit.id), account: hit.account.login };
+    out.push(...l.installations.filter((i) => !i.suspended_at).map((i) => ({ id: String(i.id), account: i.account.login })));
     if (l.installations.length < 100) break;
   }
-  return null;
+  return out;
 }
 
 // ---------- jobs: kept in memory, found again by the missing check run after a restart ----------
