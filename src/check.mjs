@@ -16,7 +16,7 @@ async function readChange(raw) {
   try {
     if (m) {
       const o = { owner: m[1], repo: m[2] }, base = `/repos/${m[1]}/${m[2]}`;
-      if (m[3]) { const [pr, diff] = await Promise.all([gh.pull(o, m[3]), gh.pullDiff(o, m[3])]); return `${diff}\n`.slice(0, MAX_CHANGE * 4) || pr.title; }
+      if (m[3]) { const [pr, diff] = await Promise.all([gh.pull(o, m[3]), gh.pullDiff(o, m[3])]); return diff || pr.title; }
       if (m[4]) { const r = await gh.call(`${base}/releases/tags/${encodeURIComponent(decodeURIComponent(m[4]))}`); return r.body || r.name || ''; }
       return await gh.call(m[5] ? `${base}/compare/${m[5]}` : `${base}/commits/${m[6]}`, { accept: 'application/vnd.github.diff', raw: true });
     }

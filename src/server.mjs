@@ -39,8 +39,12 @@ let setupCode = null;
 async function connect(subId, v) {
   const s = await stripe.getSubscription(subId);
   if (!stripe.LIVE.has(s.status) || (s.metadata.installation_id && s.metadata.installation_id !== v.id)) return false;
+  const other = (await stripe.plans(true)).get(v.id);
+  if (other && other.id !== subId) { log('second_plan'); return 'taken'; } // one plan is enough for an account
   await stripe.bind(subId, v.id, v.account); await stripe.plans(true); gh.catchUp(v.id).catch(() => {}); log('bound'); return true;
 }
+
+const taken = (l, subId, account) => { const d = l === 'de'; return simple(l, d ? 'Dieses Konto hat schon einen Tarif' : 'This account already has a plan', `<p class="lead">${d ? `<b>${h(account)}</b> wird bereits geprüft. Der neue Tarif ist für dieses Konto nicht nötig.` : `<b>${h(account)}</b> is already being checked. It does not need the new plan.`}</p><p>${d ? `Schreiben Sie an ${mail}. Wir kündigen den doppelten Tarif und erstatten ihn. Oder nutzen Sie ihn für ein anderes Konto:` : `Write to ${mail}. We will cancel the duplicate plan and refund it. Or use it for another account:`}</p><p><a class="btn alt" href="${h(gh.installUrl(sign({ sub: subId, lang: l }, 7 * 864e5)))}">${d ? 'Anderes Konto verbinden' : 'Connect another account'}</a></p>`, 409); };
 
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x'); let p = u.pathname; const get = req.method === 'GET' || req.method === 'HEAD';
@@ -72,7 +76,8 @@ async function handle(req, res) {
       if (!mine.length) return send(res, ...simple(l, d ? 'Installation nicht bestätigt' : 'Installation not confirmed', `<p>${d ? 'GitHub hat keine Installation bestätigt. Bitte starten Sie noch einmal über die Seite aus Ihrer Bestellung oder schreiben Sie an' : 'GitHub did not confirm an installation. Please start again from the page of your order, or write to'} ${mail}.</p>`, 400));
       if (mine.length > 1) return send(res, ...simple(l, d ? 'Für welches Konto gilt der Tarif?' : 'Which account is the plan for?', mine.map((x) => `<form method="post" action="${st?.sub ? '/github/connect' : '/checkout'}" style="margin-bottom:12px"><input type="hidden" name="lang" value="${l}"><input type="hidden" name="${st?.sub ? 't' : 'i'}" value="${h(sign({ sub: st?.sub, inst: x.id, account: x.account, lang: l }, 36e5))}"><button class="btn alt">${h(x.account)}</button></form>`).join('')));
       const v = mine[0];
-      if (st?.sub && await connect(st.sub, v)) return send(res, ...done(l, v.account));
+      const linked = st?.sub && await connect(st.sub, v);
+      if (linked) return send(res, ...(linked === 'taken' ? taken(l, st.sub, v.account) : done(l, v.account)));
       if ((await stripe.plans(true)).has(v.id)) { gh.catchUp(v.id).catch(() => {}); return send(res, ...done(l, v.account)); }
       return send(res, ...simple(l, d ? 'Die App ist installiert' : 'The app is installed', `<p class="lead">${d ? `Starten Sie den Tarif, um die Prüfungen für <b>${h(v.account)}</b> einzuschalten.` : `Start the plan to switch on the checks for <b>${h(v.account)}</b>.`}</p><form method="post" action="/checkout"><input type="hidden" name="lang" value="${l}"><input type="hidden" name="i" value="${h(sign({ inst: v.id, account: v.account }))}"><button class="btn">${d ? 'Für 39 € im Monat starten' : 'Start for €39 a month'}</button></form><p class="fine">${d ? 'Zzgl. USt. Für Unternehmen. Monatlich kündbar.' : 'Plus VAT. For businesses. Cancel any month.'}</p>`));
     }
@@ -108,7 +113,8 @@ async function handle(req, res) {
   }
   if (req.method === 'POST' && p === '/github/connect') {
     const t = unsign(new URLSearchParams((await body(req, 5000)).toString()).get('t')), l = t?.lang === 'de' ? 'de' : 'en';
-    if (t?.sub && t.inst && await connect(t.sub, { id: t.inst, account: t.account })) return send(res, ...done(l, t.account));
+    const linked = t?.sub && t.inst && await connect(t.sub, { id: t.inst, account: t.account });
+    if (linked) return send(res, ...(linked === 'taken' ? taken(l, t.sub, t.account) : done(l, t.account)));
     return send(res, ...simple(l, l === 'de' ? 'Nicht verbunden' : 'Not connected', `<p>${l === 'de' ? 'Der Link ist abgelaufen oder der Tarif gehört schon zu einem anderen Konto. Schreiben Sie an' : 'The link has expired, or the plan already belongs to another account. Write to'} ${mail}.</p>`, 400));
   }
   if (req.method === 'POST' && p === '/github/webhook') {

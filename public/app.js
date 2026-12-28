@@ -46,6 +46,7 @@
     if (d.source) { const a = el('a', 'src', d.title || d.source); a.href = d.source; a.rel = 'nofollow noopener'; a.target = '_blank'; const p = el('p', 'meta', T.page + ': '); p.append(a); head.append(p); }
     box.append(head);
     const rest = d.stats.sentences - d.stats.checked - d.stats.dropped, notes = [];
+    if (d.stats.changes > d.stats.changesUsed) notes.push(fill(T.cut, { n: d.stats.changes - d.stats.changesUsed }));
     if (rest > 0) notes.push(fill(T.skipped, { n: rest })); if (d.stats.dropped) notes.push(fill(T.dropped, { n: d.stats.dropped }));
     const doc = el('div', 'doc'); let last = null; const long = d.passages.length > 40;
     for (const p of d.passages) {

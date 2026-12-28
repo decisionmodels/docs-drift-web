@@ -4,6 +4,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 Object.assign(process.env, { PORT: '0', BASE_URL: 'https://x.example', STATE_SECRET: 's', DM_API_KEY: 'k', STRIPE_KEY: 'sk', STRIPE_PRICE: 'price_1', GH_APP_ID: '1', GH_APP_SLUG: 'docs-drift-guard', GH_CLIENT_ID: 'cid', GH_CLIENT_SECRET: 'cs', GH_WEBHOOK_SECRET: 'wh', OWN_INSTALLATION: '99', GH_PRIVATE_KEY_B64: Buffer.from(privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64') });
 const PORT = 38000 + (process.pid % 2000); process.env.PORT = String(PORT);
 const real = globalThis.fetch, w = [], sub = { id: 'sub_1', status: 'active', metadata: { app: 'dm-kb-drift' } };
+const sub2 = { id: 'sub_2', status: 'active', metadata: { app: 'dm-kb-drift' } }; let down = false;
 let verdict = 0.97, prAge = 0, tree = [{ path: 'docs/billing.md', type: 'blob', size: 40 }], issues = [];
 let installs = [{ id: 7, account: { login: 'acme' } }], config = null, page = '# Billing\n\nYour trial lasts 14 days.';
 const J = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status });
@@ -15,7 +16,8 @@ globalThis.fetch = async (url, o = {}) => {
     if (u.pathname.endsWith('/checkout/sessions/cs_live_abcdefghij')) return J({ status: 'complete', metadata: { app: 'dm-kb-drift' }, subscription: sub });
     if (u.pathname.endsWith('/checkout/sessions') && m === 'POST') return J({ url: 'https://checkout.stripe.com/c/pay/x' });
     if (u.pathname.endsWith('/subscriptions/sub_1')) { if (m === 'POST') for (const [k, v] of new URLSearchParams(b)) sub.metadata[k.match(/\[(\w+)\]/)[1]] = v; return J(sub); }
-    if (u.pathname.endsWith('/subscriptions')) return J({ data: [sub], has_more: false });
+    if (u.pathname.endsWith('/subscriptions/sub_2')) { assert.equal(m, 'GET'); return J(sub2); }
+    if (u.pathname.endsWith('/subscriptions')) return J({ data: [sub, sub2], has_more: false });
   }
   if (u.hostname === 'api.decisionmodels.io') { const q = JSON.parse(b).questions; return J({ answers: Object.fromEntries(Object.entries(q).map(([k, x]) => [k, x.criteria?.contradicted ? { choice: 'contradicted', probabilities: { contradicted: verdict, outdated: 0.01, ok: 0.99 - verdict } } : { choice: Object.keys(x.criteria)[0], probabilities: {} }])) }); }
   const p = u.pathname;
@@ -24,6 +26,7 @@ globalThis.fetch = async (url, o = {}) => {
   if (o.headers?.authorization?.startsWith('Basic')) return J({ message: 'Bad credentials' }, 401);
   if (p.endsWith('/access_tokens')) return J({ token: /"permissions"/.test(b) ? 'public-read' : 'it', expires_at: new Date(Date.now() + 36e5).toISOString() });
   if (p === '/installation/repositories') return J({ repositories: [{ name: 'app', owner: { login: 'acme' }, default_branch: 'main', pushed_at: new Date(Date.now() - prAge).toISOString() }] });
+  if (p === '/graphql' && down) return J({ data: { repository: { f0: null } }, errors: [{ message: 'temporary', path: ['repository', 'f0'] }] });
   if (p === '/graphql') { const v = JSON.parse(b).variables; return J({ data: { repository: Object.fromEntries(Object.entries(v).filter(([k]) => /^e\d/.test(k)).map(([k, e]) => { const text = e.endsWith('docs-drift.yml') ? config : page; return [k.replace('e', 'f'), text === null ? null : { text, isBinary: false }]; })) } }); }
   const pr = { number: 3, state: 'open', draft: false, updated_at: new Date(Date.now() - prAge).toISOString(), merged_at: new Date().toISOString(), title: 'Shorter trial', body: '', html_url: 'https://github.com/acme/app/pull/3', head: { sha: 'abc', repo: { full_name: 'acme/app' } }, base: { sha: 'def', ref: 'main', repo: { full_name: 'acme/app' } } };
   if (/\/pulls\/3$/.test(p)) return /diff/.test(o.headers?.accept || '') ? J('diff --git a/src/t.js b/src/t.js\n@@ -1 +1 @@\n-trialDays = 14\n+trialDays = 7') : J(pr);
@@ -86,6 +89,11 @@ test('several accounts: the customer chooses, then open pull requests are checke
 test('a connected account cannot buy twice', async () => {
   const n = did('/checkout/sessions').length; assert.match(await (await at('/checkout', form({ i: sign({ inst: '7', account: 'acme' }) }))).text(), /You are all set/); assert.equal(did('/checkout/sessions').length, n);
 });
+test('a second paid plan is not linked to an account that already has one', async () => {
+  installs = [{ id: 7, account: { login: 'acme' } }]; const t = sign({ sub: 'sub_2', inst: '7', account: 'acme', lang: 'en' });
+  for (const r of [await at('/github/connect', form({ t })), await at(`/github/callback?code=good&state=${sign({ sub: 'sub_2', lang: 'en' })}`)]) { assert.equal(r.status, 409); assert.match(await r.text(), /already has a plan[\s\S]*refund/); }
+  assert.equal(sub2.metadata.installation_id, undefined);
+});
 test('webhook checks a push; broken settings are named and not checked', async () => {
   config = 'doc: x'; w.length = 0; assert.deepEqual(await (await hook(event)).json(), { result: 'queued' });
   await until(() => did('/check-runs').length); const run = JSON.parse(did('/check-runs')[0][2]);
@@ -106,6 +114,11 @@ test('a week without findings writes nothing and closes nothing', async () => {
 });
 test('broken settings in the weekly run are named', async () => {
   config = 'threshold: 60'; w.length = 0; await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length); assert.match(did('/repos/acme/app/issues')[0][2], /between 0 and 1/); config = null;
+});
+test('a weekly check that fails four times is reported', async () => {
+  const later = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => later(f, ms >= 600000 ? 1 : ms, ...a); down = true; w.length = 0;
+  await gh.weeklyAll(); await until(() => did('/repos/acme/app/issues').length); globalThis.setTimeout = later; down = false;
+  const i = JSON.parse(did('/repos/acme/app/issues')[0][2]); assert.match(i.title, /check incomplete$/); assert.match(i.body, /not checked[\s\S]*four times/);
 });
 test('a cancelled plan stops the checks', async () => {
   sub.status = 'canceled'; await (await import('../src/stripe.mjs')).plans(true); assert.deepEqual(await (await hook(event)).json(), { result: 'no_plan' });

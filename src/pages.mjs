@@ -16,7 +16,7 @@ const FAQ = {
     ['What happens to my code and docs?', 'The changed lines and the matching passages are sent to our model reax-1.5, which runs on servers in the EU inside a trusted execution environment (TEE). We keep them in memory for the check and do not store them. We do not train on them.'],
     ['My help center is not in the repository. Does that work?', 'Yes, if the pages are public. Add page links or your sitemap.xml under <code>docs-urls</code>. Pages that only load with JavaScript cannot be read yet.'],
     ['Which languages work?', 'Our test set covers English and German. The model reads other languages too, but we have not measured them. If docs and pull requests use different languages, large doc sets may miss matches, because passages are first selected by shared terms.'],
-    ['Does it check every sentence?', 'No. It compares the passages that share the most specific terms with a change: up to 150 in the free check, 240 per pull request and 600 in the weekly report. It can miss passages that use other words. The result says how many passages were compared and which pages could not be read.'],
+    ['Does it check every sentence?', 'No. It compares the passages that share the most specific terms with a change: up to 150 in the free check, 240 per pull request and 1,500 in the weekly report. It can miss passages that use other words. The result says how many passages were compared and which pages could not be read.'],
     ['How do I cancel?', 'Open “Manage subscription” at the bottom of the page and cancel. The plan runs until the end of the paid month.'],
   ],
   de: [
@@ -25,7 +25,7 @@ const FAQ = {
     ['Was passiert mit meinem Code und meiner Doku?', 'Die geänderten Zeilen und die passenden Textstellen gehen an unser Modell reax-1.5. Es läuft auf Servern in der EU in einer geschützten Umgebung (TEE). Wir halten die Texte für die Prüfung im Arbeitsspeicher und speichern sie nicht. Wir trainieren nicht damit.'],
     ['Mein Hilfe-Center liegt nicht im Repository. Geht das trotzdem?', 'Ja, wenn die Seiten öffentlich sind. Tragen Sie Links oder Ihre sitemap.xml unter <code>docs-urls</code> ein. Seiten, die nur per JavaScript laden, können wir noch nicht lesen.'],
     ['Welche Sprachen funktionieren?', 'Unser Testsatz umfasst Englisch und Deutsch. Das Modell liest auch andere Sprachen, gemessen haben wir das nicht. Wenn Doku und Pull Requests verschiedene Sprachen nutzen, können bei großen Dokus Treffer fehlen, weil Textstellen zuerst über gemeinsame Begriffe ausgewählt werden.'],
-    ['Wird jeder Satz geprüft?', 'Nein. Verglichen werden die Textstellen, die am meisten bestimmte Begriffe mit einer Änderung teilen: bis zu 150 in der kostenlosen Prüfung, 240 je Pull Request und 600 im Wochenreport. Stellen mit anderer Wortwahl können fehlen. Im Ergebnis steht, wie viele Stellen verglichen wurden und welche Seiten nicht lesbar waren.'],
+    ['Wird jeder Satz geprüft?', 'Nein. Verglichen werden die Textstellen, die am meisten bestimmte Begriffe mit einer Änderung teilen: bis zu 150 in der kostenlosen Prüfung, 240 je Pull Request und 1.500 im Wochenreport. Stellen mit anderer Wortwahl können fehlen. Im Ergebnis steht, wie viele Stellen verglichen wurden und welche Seiten nicht lesbar waren.'],
     ['Wie kündige ich?', 'Über „Abo verwalten“ am Seitenende. Der Tarif läuft bis zum Ende des bezahlten Monats.'],
   ],
 };
