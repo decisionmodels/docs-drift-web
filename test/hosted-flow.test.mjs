@@ -114,8 +114,10 @@ test('a repository added later: its open pull requests are checked at once, old 
   assert.deepEqual(await (await hook(raw, 'wh', 'installation_repositories')).json(), { result: 'catch_up' }); await until(() => did('/repos/acme/app/check-runs').length && gh.queueSize() === 0); prAge = 0;
   assert.deepEqual(await (await hook(raw.replace('"id":7', '"id":555'), 'wh', 'installation_repositories')).json(), { result: 'no_plan' });
 });
-test('a failed renewal does not stop the checks while Stripe retries', async () => {
-  sub.status = 'past_due'; await (await import('../src/stripe.mjs')).plans(true); assert.deepEqual(await (await hook(event)).json(), { result: 'queued' }); await until(() => gh.queueSize() === 0); sub.status = 'active';
+test('Terms, section 7: a failed payment pauses the checks, they go on when it has been made', async () => {
+  const { plans } = await import('../src/stripe.mjs'); assert.match(await (await at('/terms')).text(), /If a payment fails, the checks pause until it has been made/);
+  sub.status = 'past_due'; await plans(true); assert.deepEqual(await (await hook(event)).json(), { result: 'no_plan' });
+  sub.status = 'active'; await plans(true); assert.deepEqual(await (await hook(event)).json(), { result: 'queued' }); await until(() => gh.queueSize() === 0);
 });
 test('webhook checks a push; broken settings are named and not checked', async () => {
   config = 'doc: x'; w.length = 0; assert.deepEqual(await (await hook(event)).json(), { result: 'queued' });
